@@ -1,0 +1,98 @@
+package ir.pixelstudio.app.core
+
+/**
+ * Pure project edit rules used by the UI. Keeping them here makes every project change testable on the JVM.
+ * Each function returns a new Project; nothing here touches Android or the file system.
+ */
+object ProjectOps {
+    const val HISTORY_LIMIT = 10
+
+    /** Sets new HTML and pushes the previous non-empty HTML into history. Same HTML only bumps updatedAt. */
+    fun setHtml(project: Project, newHtml: String, note: String, now: Long): Project {
+        if (newHtml == project.html) return project.copy(updatedAt = now)
+        val history = buildList {
+            if (project.html.isNotBlank()) {
+                add(CodeVersion(savedAt = project.updatedAt.takeIf { it > 0L } ?: now, html = project.html, note = note))
+            }
+            addAll(project.htmlHistory)
+        }.take(HISTORY_LIMIT)
+        return project.copy(html = newHtml, htmlHistory = history, updatedAt = now)
+    }
+
+    /** Restores a history entry by index. The current HTML is archived first, so nothing is lost. */
+    fun restoreVersion(project: Project, index: Int, now: Long): Project {
+        val version = project.htmlHistory.getOrNull(index) ?: return project
+        val remaining = project.htmlHistory.toMutableList().also { it.removeAt(index) }
+        val history = buildList {
+            if (project.html.isNotBlank()) {
+                add(
+                    CodeVersion(
+                        savedAt = project.updatedAt.takeIf { it > 0L } ?: now,
+                        html = project.html,
+                        note = "قبل از برگشت به نسخه",
+                    ),
+                )
+            }
+            addAll(remaining)
+        }.take(HISTORY_LIMIT)
+        return project.copy(html = version.html, htmlHistory = history, updatedAt = now)
+    }
+
+    fun rename(project: Project, newTitle: String, now: Long): Project {
+        val clean = newTitle.trim().replace(Regex("\\s+"), " ").take(60)
+        if (clean.isEmpty()) return project
+        return project.copy(title = clean, updatedAt = now)
+    }
+
+    /** Copies a project without its export record or old history (the copy starts clean). */
+    fun duplicate(project: Project, newId: String, now: Long): Project = project.copy(
+        id = newId,
+        title = ((project.title.trim().ifBlank { "پروژه" }) + " (کپی)").take(60),
+        htmlHistory = emptyList(),
+        lastExportName = "",
+        lastExportAt = 0L,
+        createdAt = now,
+        updatedAt = now,
+    )
+
+    /** Chips map onto the three narration modes: narration off = silent, subtitles need narration. */
+    fun setNarrationOn(project: Project, on: Boolean, now: Long): Project {
+        val mode = when {
+            !on -> NarrationMode.SILENT
+            project.narration.subtitlesOn -> NarrationMode.NARRATION_AND_SUBTITLES
+            else -> NarrationMode.NARRATION_ONLY
+        }
+        return project.copy(narrationMode = mode.id, updatedAt = now)
+    }
+
+    fun setSubtitlesOn(project: Project, on: Boolean, now: Long): Project {
+        val mode = if (on) NarrationMode.NARRATION_AND_SUBTITLES else NarrationMode.NARRATION_ONLY
+        return project.copy(narrationMode = mode.id, updatedAt = now)
+    }
+
+    fun recordExport(project: Project, fileName: String, now: Long): Project =
+        project.copy(lastExportName = fileName, lastExportAt = now, updatedAt = now)
+
+    /** Real search over title and topic. Blank query returns the list unchanged. */
+    fun filtered(projects: List<Project>, query: String): List<Project> {
+        val q = query.trim()
+        if (q.isEmpty()) return projects
+        return projects.filter {
+            it.title.contains(q, ignoreCase = true) || it.topic.contains(q, ignoreCase = true)
+        }
+    }
+}
+
+/** Short ready-made science topics for the composer chips. */
+object TopicSuggestions {
+    val ALL: List<String> = listOf(
+        "چرا آتشفشان فوران می‌کند",
+        "فتوسنتز در گیاهان",
+        "چرخه آب در طبیعت",
+        "سیاه‌چاله چیست",
+        "گردش خون در بدن",
+        "زندگی زنبور عسل",
+        "منظومه شمسی",
+        "چرا آسمان آبی است",
+    )
+}
