@@ -5,6 +5,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val defaultKeystore = rootProject.file("keystore/debugsigned.jks")
+val envKeystorePath = System.getenv("PIXELSTUDIO_KEYSTORE_FILE")?.trim().orEmpty()
+val envKeystorePassword = System.getenv("PIXELSTUDIO_KEYSTORE_PASSWORD")?.trim().orEmpty()
+val envKeyAlias = System.getenv("PIXELSTUDIO_KEY_ALIAS")?.trim().orEmpty()
+val envKeyPassword = System.getenv("PIXELSTUDIO_KEY_PASSWORD")?.trim().orEmpty()
+val releaseKeystoreFile: File? = when {
+    envKeystorePath.isNotEmpty() && File(envKeystorePath).exists() -> File(envKeystorePath)
+    defaultKeystore.exists() -> defaultKeystore
+    else -> null
+}
+
 android {
     namespace = "ir.pixelstudio.app"
     compileSdk = 35
@@ -13,16 +24,28 @@ android {
         applicationId = "ir.pixelstudio.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "2.0.0"
     }
 
     signingConfigs {
-        create("debugsigned") {
-            storeFile = rootProject.file("keystore/debugsigned.jks")
-            storePassword = "pixelstudio"
-            keyAlias = "pixelstudio"
-            keyPassword = "pixelstudio"
+        // Local development key. The old v1 key is kept untouched when present so v1.0.2
+        // installs can be upgraded in place. This key is never committed.
+        if (defaultKeystore.exists()) {
+            create("debugsigned") {
+                storeFile = defaultKeystore
+                storePassword = "pixelstudio"
+                keyAlias = "pixelstudio"
+                keyPassword = "pixelstudio"
+            }
+        }
+        if (releaseKeystoreFile != null && envKeystorePath.isNotEmpty() && envKeystorePassword.isNotEmpty() && envKeyAlias.isNotEmpty()) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = envKeystorePassword
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPassword.ifEmpty { envKeystorePassword }
+            }
         }
     }
 
@@ -32,7 +55,13 @@ android {
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debugsigned")
+            // Prefer the CI-provided key, then the local old v1 key, then debug signing so a
+            // clean clone still builds. A differently signed APK cannot update a v1.0.2 install.
+            signingConfig = when {
+                signingConfigs.findByName("release") != null -> signingConfigs.getByName("release")
+                signingConfigs.findByName("debugsigned") != null -> signingConfigs.getByName("debugsigned")
+                else -> signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -56,8 +85,9 @@ android {
         unitTests.isReturnDefaultValues = true
     }
     lint {
+        abortOnError = true
+        warningsAsErrors = false
         checkReleaseBuilds = false
-        abortOnError = false
     }
 }
 
@@ -69,10 +99,12 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.ui:ui-text-google-fonts")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
