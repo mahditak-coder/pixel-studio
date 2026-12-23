@@ -55,6 +55,16 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 - [x] Remove `dist/` from the branch; publish APKs in GitHub Releases.
 - [x] README, CHANGELOG updated; pull request to `main` opened (not merged).
 
+## Verified results on `v2` (commit `f3d00f7`)
+
+- Local: 167 JVM tests pass; lint 0 errors; debug and release APKs build; Node checks (`test_subtitle_overlay.mjs`, `test_pixel_engine.mjs`) print `ALL CHECKS PASSED`.
+- GitHub Actions run `51255829265` (push) and run `51255877709` (pull_request): all 3 jobs completed with success — `Unit tests and JS checks`, `Android lint`, `Build APKs`.
+- Pull request #1: https://github.com/mahditak-coder/pixel-studio/pull/1 (open, not merged).
+- GitHub Release `v2.0.0`: https://github.com/mahditak-coder/pixel-studio/releases/tag/v2.0.0
+  - `PixelStudio-v2.0.0-debug.apk` (27,785,557 bytes)
+  - `PixelStudio-v2.0.0-release.apk` (22,589,353 bytes) — signed with the local old key `Pixel Studio Debug` (SHA-256 `ecee22deceb918ef0c30767af741007603b90d99f8912b3b2ae02f5cc094f9b6`), so it can update v1.0.2 installs in place.
+  - APKs built by CI without the keystore secrets are debug-signed and cannot update a v1.0.2 install made with the old key.
+
 ## Decisions
 
 - Android TTS stays the default voice. sherpa-onnx runtime is Apache-2.0, but Persian Piper voices carry their own model licenses and add large native libs/models. Not bundled without explicit approval; recorded in THIRD_PARTY.md.
@@ -70,4 +80,4 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 
 ## Next step
 
-Release candidate built; tests, lint and APK build pass. Device-only items remain UNVERIFIED.
+Release candidate built; tests, lint, CI and APK build pass. Device-only items remain UNVERIFIED; they need a run on a real Android phone (see the checklist in the final report / PR #1).
