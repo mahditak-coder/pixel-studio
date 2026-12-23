@@ -10,8 +10,10 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import ir.pixelstudio.app.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -58,58 +60,66 @@ private val LightColors = lightColorScheme(
     onErrorContainer = Color(0xFF410E0B),
 )
 
+// Bundled Vazirmatn (SIL OFL-1.1): consistent Persian rendering on every phone.
+private val Vazirmatn = FontFamily(
+    Font(R.font.vazirmatn_regular, FontWeight.Normal),
+    Font(R.font.vazirmatn_regular, FontWeight.Medium),
+    Font(R.font.vazirmatn_bold, FontWeight.SemiBold),
+    Font(R.font.vazirmatn_bold, FontWeight.Bold),
+)
+
 // One readable Persian-friendly sans style with calm line heights.
 private val AppTypography = Typography(
     headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Vazirmatn,
         fontWeight = FontWeight.Bold,
         fontSize = 22.sp,
         lineHeight = 30.sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Vazirmatn,
         fontWeight = FontWeight.Bold,
         fontSize = 19.sp,
         lineHeight = 28.sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Vazirmatn,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 26.sp,
     ),
     bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Vazirmatn,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 25.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Vazirmatn,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 23.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Vazirmatn,
         fontWeight = FontWeight.Normal,
         fontSize = 12.5.sp,
         lineHeight = 20.sp,
     ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Vazirmatn,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Vazirmatn,
         fontWeight = FontWeight.Medium,
         fontSize = 12.5.sp,
         lineHeight = 18.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Vazirmatn,
         fontWeight = FontWeight.Medium,
         fontSize = 11.5.sp,
         lineHeight = 16.sp,

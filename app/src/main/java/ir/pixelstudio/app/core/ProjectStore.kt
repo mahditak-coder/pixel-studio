@@ -1,6 +1,7 @@
 package ir.pixelstudio.app.core
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -43,14 +44,42 @@ data class Project(
     val htmlHistory: List<CodeVersion> = emptyList(),
     val lastExportName: String = "",
     val lastExportAt: Long = 0L,
+    /** Content URI and display path of the last export, so the final card can be restored. */
+    val lastExportUri: String = "",
+    val lastExportDisplayPath: String = "",
+    /** Current conversation step id (see [ConversationStep]). */
+    val conversationStep: String = ConversationStep.SCENARIO.id,
+    /** Approved gates of the conversation flow. */
+    val scenarioApproved: Boolean = false,
+    val sampleApproved: Boolean = false,
+    val framesApproved: Boolean = false,
+    /** App-owned WAV of the short voice sample (first sentence). */
+    val sampleAudioPath: String = "",
+    /** App-owned WAV of the full narration timeline, aligned with [timingsJson]. */
+    val fullAudioPath: String = "",
+    /** App-owned PNG preview frames: start, middle, end. */
+    val framePaths: List<String> = emptyList(),
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
+    /** Script plan JSON from the review stage (empty for v1 projects). */
+    val scriptJson: String = "",
+    /** Measured scene timings JSON produced after TTS (empty until measured). */
+    val timingsJson: String = "",
+    val subtitleStyle: String = "bar",
+    val musicEnabled: Boolean = true,
+    val sfxEnabled: Boolean = true,
+    val musicVolume: Float = 0.20f,
 ) {
     val aspect: AspectRatio get() = AspectRatio.fromId(aspectId)
     val spec: VideoSpec get() = VideoSpec(aspect, durationSeconds.coerceIn(10, 60))
     val hasHtml: Boolean get() = html.isNotBlank()
     val narration: NarrationMode get() = NarrationMode.fromId(narrationMode)
     val hasExport: Boolean get() = lastExportAt > 0L && lastExportName.isNotBlank()
+    val script: ScriptPlan? get() = if (scriptJson.isBlank()) null else runCatching { ScriptValidator.parse(scriptJson).getOrNull() }.getOrNull()
+    val timings: List<SceneTiming> get() = if (timingsJson.isBlank()) emptyList() else runCatching {
+        Json { ignoreUnknownKeys = true }.decodeFromString<List<SceneTiming>>(timingsJson)
+    }.getOrDefault(emptyList())
+    val hasScript: Boolean get() = scriptJson.isNotBlank()
 }
 
 @Serializable

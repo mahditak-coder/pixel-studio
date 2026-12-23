@@ -1,7 +1,13 @@
 package ir.pixelstudio.app.ui
 
 import android.annotation.SuppressLint
-import android.speech.tts.Voice
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
@@ -10,14 +16,14 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -33,11 +39,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,24 +53,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,296 +77,605 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import ir.pixelstudio.app.R
-import ir.pixelstudio.app.audio.AndroidTtsEngine
-import ir.pixelstudio.app.audio.TTS_ENGINE_MISSING_HELP
-import ir.pixelstudio.app.audio.TTS_FA_VOICE_MISSING_HELP
+import ir.pixelstudio.app.audio.MeasureResult
+import ir.pixelstudio.app.audio.NarrationEngines
+import ir.pixelstudio.app.audio.NarrationMeasurer
+import ir.pixelstudio.app.audio.PreviewAudioPlayer
+import ir.pixelstudio.app.core.AudioMixdown
 import ir.pixelstudio.app.core.AspectRatio
 import ir.pixelstudio.app.core.ContractValidator
+import ir.pixelstudio.app.core.ConversationFlow
+import ir.pixelstudio.app.core.ConversationStep
+import ir.pixelstudio.app.core.FrameScaler
+import ir.pixelstudio.app.core.GenState
+import ir.pixelstudio.app.core.GenerationManager
 import ir.pixelstudio.app.core.LlmClient
-import ir.pixelstudio.app.core.LlmConfig
-import ir.pixelstudio.app.core.LlmResult
-import ir.pixelstudio.app.core.NarrationParse
-import ir.pixelstudio.app.core.NarrationParser
-import ir.pixelstudio.app.core.NarrationTiming
+import ir.pixelstudio.app.core.MetadataBuilder
+import ir.pixelstudio.app.core.MusicSfx
 import ir.pixelstudio.app.core.OutputNaming
+import ir.pixelstudio.app.core.PagePreparer
+import ir.pixelstudio.app.core.PcmClip
+import ir.pixelstudio.app.core.PixelEngine
 import ir.pixelstudio.app.core.Project
 import ir.pixelstudio.app.core.ProjectOps
-import ir.pixelstudio.app.core.Provider
 import ir.pixelstudio.app.core.SubtitleOverlay
+import ir.pixelstudio.app.core.SubtitleStyle
 import ir.pixelstudio.app.core.VideoSpec
+import ir.pixelstudio.app.core.WavAudio
+import ir.pixelstudio.app.core.WavPcm
 import ir.pixelstudio.app.render.ExportManager
 import ir.pixelstudio.app.render.ExportOptions
+import ir.pixelstudio.app.render.ExportRequest
 import ir.pixelstudio.app.render.ExportState
+import ir.pixelstudio.app.render.WebViewFrameRenderer
 import ir.pixelstudio.app.security.SecretStore
 import ir.pixelstudio.app.security.SettingsStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Base64
 import java.util.Locale
-import kotlin.math.roundToInt
+
+private fun conversationFolder(context: Context, projectId: String): File =
+    File(context.filesDir, "conversation/$projectId")
+
+private fun wavDurationMs(path: String): Int? = runCatching {
+    val file = File(path)
+    if (!file.exists()) null else WavPcm.parse(file.readBytes())?.durationMs
+}.getOrNull()
+
+private fun formatClock(seconds: Double): String {
+    val total = seconds.coerceAtLeast(0.0).toInt()
+    val m = total / 60
+    val s = total % 60
+    return faDigits(String.format(Locale.US, "%d:%02d", m, s))
+}
+
+private fun formatSeconds(ms: Int): String {
+    val sec = ((ms + 500) / 1000).coerceAtLeast(1)
+    return "${faInt(sec)} ثانیه"
+}
 
 /**
- * Project screen. One primary stateful action at the bottom, minimal preview controls,
- * status chips as the only narration/subtitle toggles, and a Preview/Code segment.
- * Everything is auto-saved through [onSave]; there is no separate save button.
+ * Single conversation page for one project: scenario review, voice sample, full narration,
+ * real-canvas preview frames, inline video preview and the final MP4 card, as one vertical thread.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
-    initialProject: Project,
-    autoGenerate: Boolean,
+    project: Project,
+    autoStartScript: Boolean,
     secretStore: SecretStore,
     settingsStore: SettingsStore,
     llmClient: LlmClient,
     exportManager: ExportManager,
+    generationManager: GenerationManager,
     onSave: (Project) -> Project,
     onOpenSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val activity = context as? Activity
+    val conversationJson = remember { Json { ignoreUnknownKeys = true; encodeDefaults = true } }
+    val latestProject by rememberUpdatedState(project)
 
-    var project by remember { mutableStateOf(initialProject) }
-    val aspect = remember { project.aspect }
-    val duration = remember { project.durationSeconds.coerceIn(10, 60) }
+    val aspect = project.aspect
+    val duration = project.durationSeconds.coerceIn(10, 60)
+    val plan = project.script
+    val timings = project.timings
     val html = project.html
     val narrationMode = project.narration
     val speechRate = project.speechRate.coerceIn(0.8f, 1.4f)
+    val subtitleStyle = SubtitleStyle.fromId(project.subtitleStyle)
+    val timingsFresh = ConversationFlow.timingsFresh(project)
 
     fun now(): Long = System.currentTimeMillis()
-    fun saveProject(updated: Project) {
-        project = onSave(updated)
+    fun fileExists(path: String): Boolean {
+        if (path.isBlank()) return false
+        val file = File(path)
+        return file.exists() && file.length() > 0L
     }
+    val step = ConversationFlow.resolvedStep(project, { fileExists(it) })
 
-    var generating by remember { mutableStateOf(false) }
-    var genError by remember { mutableStateOf<String?>(null) }
-    var tab by remember { mutableIntStateOf(0) }
-    var codeText by remember { mutableStateOf(initialProject.html) }
-    var codeError by remember { mutableStateOf<String?>(null) }
-    var t by remember { mutableDoubleStateOf(0.0) }
-    var playing by remember { mutableStateOf(false) }
-    var showVoiceSheet by remember { mutableStateOf(false) }
-    var showHistorySheet by remember { mutableStateOf(false) }
-    var showRename by remember { mutableStateOf(false) }
-    var renameText by remember { mutableStateOf(initialProject.title) }
-    var actionNotice by remember { mutableStateOf<String?>(null) }
+    val genStates by generationManager.states.collectAsState()
+    val genState = genStates[project.id] ?: GenState()
     val exportState by exportManager.state.collectAsState()
 
-    // --- Local TTS engine for "play sample" (export uses its own engine) ---
-    val previewTts = remember { AndroidTtsEngine(context) }
-    var ttsReady by remember { mutableStateOf<Boolean?>(null) }
-    var ttsVoices by remember { mutableStateOf<List<Voice>>(emptyList()) }
-    var ttsFaAvailable by remember { mutableStateOf(false) }
-    var ttsMessage by remember { mutableStateOf<String?>(null) }
+    val previewAudio = remember { PreviewAudioPlayer() }
 
-    LaunchedEffect(Unit) {
-        val ok = previewTts.connect()
-        ttsReady = ok
-        if (ok) {
-            ttsVoices = previewTts.voices()
-            ttsFaAvailable = previewTts.isFaAvailable()
+    // Local state of the conversation thread.
+    var drafts by remember(project.id) { mutableStateOf<List<String>>(plan?.scenes?.map { it.narration } ?: emptyList()) }
+    var draftsDirty by remember(project.id) { mutableStateOf(false) }
+    var scenarioError by remember { mutableStateOf<String?>(null) }
+
+    var sampleBusy by remember { mutableStateOf(false) }
+    var sampleError by remember { mutableStateOf<String?>(null) }
+    var sampleJob by remember { mutableStateOf<Job?>(null) }
+    var autoSampleKey by remember { mutableStateOf("") }
+    var sampleVersion by remember { mutableIntStateOf(0) }
+
+    var fullBusy by remember { mutableStateOf(false) }
+    var fullError by remember { mutableStateOf<String?>(null) }
+    var fullStage by remember { mutableStateOf("در حال ساخت روایت کامل…") }
+    var fullJob by remember { mutableStateOf<Job?>(null) }
+    var autoFullKey by remember { mutableStateOf("") }
+
+    var framesBusy by remember { mutableStateOf(false) }
+    var framesError by remember { mutableStateOf<String?>(null) }
+    var framesStage by remember { mutableStateOf("در حال آماده‌سازی صفحه…") }
+    var framesJob by remember { mutableStateOf<Job?>(null) }
+    var autoFramesKey by remember { mutableStateOf("") }
+    var autoAnimationKey by remember { mutableStateOf("") }
+    var framesVersion by remember { mutableIntStateOf(0) }
+
+    var t by remember(project.id) { mutableDoubleStateOf(0.0) }
+    var playing by remember(project.id) { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+    var previewAudioMessage by remember { mutableStateOf<String?>(null) }
+    var actionNotice by remember { mutableStateOf<String?>(null) }
+    var showCodeSheet by remember { mutableStateOf(false) }
+    var codeText by remember { mutableStateOf(project.html) }
+    var codeError by remember { mutableStateOf<String?>(null) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    var renameText by remember(project.title) { mutableStateOf(project.title) }
+
+    val fontCss = remember(context) {
+        try {
+            val bytes = context.assets.open("noqte.woff2").use { it.readBytes() }
+            PixelEngine.fontFaceCss(Base64.getEncoder().encodeToString(bytes))
+        } catch (_: Exception) {
+            ""
         }
     }
-    DisposableEffect(Unit) {
-        onDispose { previewTts.shutdown() }
+
+    fun overlayFor(p: Project): String {
+        val pTimings = p.timings
+        if (!p.narration.subtitlesOn || pTimings.isEmpty()) return ""
+        return SubtitleOverlay.buildJs(
+            timings = pTimings.map { it.toCueTiming() },
+            style = SubtitleStyle.fromId(p.subtitleStyle),
+            aspect = p.aspect,
+            fontCss = fontCss,
+        )
+    }
+    val previewOverlayJs = remember(timings, project.narrationMode, project.subtitleStyle, aspect, fontCss) {
+        overlayFor(project)
     }
 
-    fun commitHtml(newHtml: String, note: String) {
-        if (newHtml == project.html) return
-        saveProject(ProjectOps.setHtml(project, newHtml, note, now()))
+    val previewClip: List<PcmClip>? = remember(project.fullAudioPath, step) {
+        if (project.fullAudioPath.isBlank()) null else runCatching {
+            val f = File(project.fullAudioPath)
+            if (!f.exists()) null else WavPcm.parse(f.readBytes())?.let { listOf(PcmClip(0, it)) }
+        }.getOrNull()
     }
 
-    fun startGenerate() {
-        if (generating) return
-        if (project.topic.isBlank()) {
-            genError = "موضوع این پروژه خالی است. به خانه برگردید و موضوع را بنویسید."
+    fun playAudioFile(path: String) {
+        if (path.isBlank()) return
+        scope.launch {
+            val wav = withContext(Dispatchers.IO) {
+                runCatching { File(path).readBytes() }.getOrNull()?.let { WavPcm.parse(it) }
+            }
+            if (wav != null) previewAudio.playWav(wav)
+        }
+    }
+
+    fun generateSample() {
+        val currentPlan = latestProject.script ?: return
+        if (sampleBusy) return
+        val spoken = ConversationFlow.sampleSpeechText(currentPlan)
+        if (spoken.isBlank()) {
+            sampleError = "متن سناریو خالی است."
             return
         }
-        playing = false
-        generating = true
-        genError = null
-        actionNotice = null
-        exportManager.reset()
-        val provider = Provider.fromId(settingsStore.providerId)
-        val model = settingsStore.model(provider)
-        saveProject(project.copy(providerId = provider.id, model = model.trim(), updatedAt = now()))
-        scope.launch {
-            val key = withContext(Dispatchers.IO) { secretStore.getKey(provider) }
-            val cfg = LlmConfig(provider, key, model, settingsStore.baseUrl(provider))
-            val result = llmClient.generateHtml(cfg, project.topic, aspect, duration)
-            when (result) {
-                is LlmResult.Failure -> genError = result.message
-                is LlmResult.Success -> {
-                    val code = result.value
-                    val check = ContractValidator.validate(code)
-                    if (!check.valid) {
-                        genError = "کد تولیدشده با قرارداد اپ سازگار نیست:\n${check.message}"
-                    } else {
-                        val withCode = ProjectOps.setHtml(project, code, "قبل از ساخت دوباره", now())
-                            .copy(providerId = provider.id, model = model.trim(), updatedAt = now())
-                        saveProject(withCode)
-                        codeText = code
-                        codeError = null
-                        t = 0.0
-                        playing = false
+        sampleJob?.cancel()
+        sampleError = null
+        sampleBusy = true
+        previewAudio.stop()
+        val snapshot = latestProject
+        sampleJob = scope.launch {
+            try {
+                val dir = conversationFolder(context, snapshot.id).apply { mkdirs() }
+                val tmp = File(dir, "sample_tmp.wav")
+                val out = File(dir, "sample.wav")
+                tmp.delete()
+                val opened = NarrationEngines.open(context, snapshot.voiceName)
+                try {
+                    opened.synth.setSpeechRate(snapshot.speechRate.coerceIn(0.8f, 1.4f))
+                    opened.synth.synthesize(spoken, tmp)
+                } finally {
+                    try { opened.synth.shutdown() } catch (_: Exception) {}
+                }
+                if (!tmp.exists() || tmp.length() == 0L) error("فایل نمونه صدا ساخته نشد.")
+                if (out.exists()) out.delete()
+                if (!tmp.renameTo(out)) {
+                    tmp.copyTo(out, overwrite = true)
+                    tmp.delete()
+                }
+                sampleVersion += 1
+                onSave(ProjectOps.setSampleAudio(latestProject, out.absolutePath, now()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                sampleError = e.message ?: "ساخت نمونه صدا ناموفق بود."
+            } finally {
+                sampleBusy = false
+                sampleJob = null
+            }
+        }
+    }
+
+    fun generateFull() {
+        val currentPlan = latestProject.script ?: return
+        if (fullBusy) return
+        fullJob?.cancel()
+        fullError = null
+        fullBusy = true
+        fullStage = "در حال ساخت روایت کامل…"
+        previewAudio.stop()
+        val snapshot = latestProject
+        val dur = snapshot.durationSeconds.coerceIn(10, 60)
+        fullJob = scope.launch {
+            try {
+                val dir = conversationFolder(context, snapshot.id).apply { mkdirs() }
+                val workDir = File(dir, "measure").apply { mkdirs() }
+                val result = NarrationMeasurer(context).measure(
+                    plan = currentPlan,
+                    durationSeconds = dur,
+                    voiceName = snapshot.voiceName,
+                    speechRate = snapshot.speechRate.coerceIn(0.8f, 1.4f),
+                    workDir = workDir,
+                    onProgress = { index, total ->
+                        fullStage = "در حال ساخت صدای صحنه ${faInt(index)} از ${faInt(total)}…"
+                    },
+                )
+                when (result) {
+                    is MeasureResult.Failure -> fullError = result.message
+                    is MeasureResult.Ok -> {
+                        fullStage = "در حال ساخت فایل صدا…"
+                        val bytes = withContext(Dispatchers.IO) {
+                            val pcm = AudioMixdown.build(
+                                clips = result.clips,
+                                timings = result.timings.map { it.toCueTiming() },
+                                totalMs = dur * 1000,
+                                musicEnabled = false,
+                                sfxEnabled = false,
+                                musicVolume = 0f,
+                                sampleRate = MusicSfx.SAMPLE_RATE,
+                                normalize = true,
+                            )
+                            WavPcm.encode(WavAudio(MusicSfx.SAMPLE_RATE, 1, pcm))
+                        }
+                        val out = File(dir, "full.wav")
+                        withContext(Dispatchers.IO) {
+                            out.parentFile?.mkdirs()
+                            out.writeBytes(bytes)
+                        }
+                        val timingsJson = conversationJson.encodeToString(result.timings)
+                        onSave(ProjectOps.setFullNarration(latestProject, timingsJson, out.absolutePath, now()))
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                fullError = e.message ?: "ساخت روایت کامل ناموفق بود."
+            } finally {
+                fullBusy = false
+                fullJob = null
             }
-            generating = false
+        }
+    }
+
+    fun captureFrames() {
+        val act = activity
+        if (act == null) {
+            framesError = "ساخت نماهای پیش‌نمایش در این صفحه ممکن نیست."
+            return
+        }
+        val snapshot = latestProject
+        if (snapshot.html.isBlank() || framesBusy) return
+        framesJob?.cancel()
+        framesError = null
+        framesBusy = true
+        framesStage = "در حال آماده‌سازی صفحه…"
+        previewAudio.stop()
+        val overlay = overlayFor(snapshot)
+        val w = snapshot.aspect.logicalWidth
+        val h = snapshot.aspect.logicalHeight
+        val dur = snapshot.durationSeconds.coerceIn(10, 60)
+        framesJob = scope.launch {
+            val renderer = WebViewFrameRenderer(act)
+            try {
+                val dir = conversationFolder(context, snapshot.id).apply { mkdirs() }
+                renderer.prepare(snapshot.html, w, h, overlay, dur.toDouble())
+                val paths = ArrayList<String>()
+                val times = ConversationFlow.frameTimes(dur)
+                for ((index, time) in times.withIndex()) {
+                    currentCoroutineContext().ensureActive()
+                    framesStage = "در حال ساخت نمای ${faInt(index + 1)} از ${faInt(times.size)}…"
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    renderer.drawFrame(time, bmp)
+                    val pixels = IntArray(w * h)
+                    bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                    val factor = 3
+                    val up = FrameScaler.upscale(pixels, w, h, factor)
+                    val out = Bitmap.createBitmap(w * factor, h * factor, Bitmap.Config.ARGB_8888)
+                    out.setPixels(up, 0, w * factor, 0, 0, w * factor, h * factor)
+                    val file = File(dir, ConversationFlow.FRAME_FILE_NAMES.getOrElse(index) { "frame_$index.png" })
+                    withContext(Dispatchers.IO) {
+                        FileOutputStream(file).use { stream ->
+                            out.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                        }
+                    }
+                    bmp.recycle()
+                    out.recycle()
+                    paths += file.absolutePath
+                }
+                framesVersion += 1
+                onSave(ProjectOps.setFrames(latestProject, paths, now()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                framesError = e.message ?: "ساخت نماهای پیش‌نمایش ناموفق بود."
+            } finally {
+                renderer.release()
+                framesBusy = false
+                framesJob = null
+            }
+        }
+    }
+
+    fun startPreviewAudio(from: Double) {
+        val clip = previewClip
+        if (clip == null) {
+            previewAudioMessage = "فایل صدای روایت پیدا نشد."
+            return
+        }
+        previewAudioMessage = null
+        previewAudio.play(
+            fromSeconds = from,
+            durationSeconds = duration,
+            clips = clip,
+            timings = timings.map { it.toCueTiming() },
+            musicEnabled = project.musicEnabled,
+            sfxEnabled = project.sfxEnabled,
+            musicVolume = project.musicVolume,
+        )
+    }
+
+    fun togglePlay() {
+        if (playing) {
+            playing = false
+            previewAudio.stop()
+        } else {
+            playing = true
+            startPreviewAudio(t)
         }
     }
 
     fun startExport() {
-        if (project.html.isBlank()) return
-        val check = ContractValidator.validate(project.html)
+        val snapshot = latestProject
+        if (snapshot.html.isBlank()) return
+        val check = ContractValidator.validate(snapshot.html, duration.toDouble())
         if (!check.valid) {
-            genError = "کد فعلی معتبر نیست:\n${check.message}"
+            actionNotice = "کد فعلی معتبر نیست؛ آن را از «نمایش کد» اصلاح کنید."
             return
         }
         playing = false
-        genError = null
+        previewAudio.stop()
         actionNotice = null
-        saveProject(project.copy(updatedAt = now()))
+        exportManager.reset()
+        val meta = MetadataBuilder.build(snapshot.title, snapshot.script, snapshot.topic)
         exportManager.start(
-            project.html,
-            VideoSpec(aspect, duration, 30),
-            ExportOptions(mode = narrationMode, voiceName = project.voiceName, speechRate = speechRate),
+            request = ExportRequest(
+                html = snapshot.html,
+                spec = VideoSpec(aspect, duration, 30),
+                options = ExportOptions(
+                    mode = narrationMode,
+                    voiceName = snapshot.voiceName,
+                    speechRate = speechRate,
+                    subtitleStyle = subtitleStyle,
+                    musicEnabled = snapshot.musicEnabled,
+                    sfxEnabled = snapshot.sfxEnabled,
+                    musicVolume = snapshot.musicVolume,
+                ),
+                metadata = meta,
+                scriptPlan = snapshot.script,
+            ),
+            projectId = snapshot.id,
         )
     }
 
     fun restoreVersion(index: Int) {
-        val restored = ProjectOps.restoreVersion(project, index, now())
-        saveProject(restored)
+        val restored = ProjectOps.restoreVersion(latestProject, index, now())
+        val updated = ProjectOps.invalidateFrames(restored, now())
+        onSave(updated)
         codeText = restored.html
         codeError = null
-        t = 0.0
         playing = false
+        previewAudio.stop()
         exportManager.reset()
-        showHistorySheet = false
     }
 
-    // Entry from the home composer: generate the code for a brand new project once.
-    LaunchedEffect(Unit) {
-        if (!exportManager.isActive()) exportManager.reset()
-        if (autoGenerate && project.html.isBlank() && !generating && genError == null) {
-            startGenerate()
+    fun copyMetadata() {
+        val snapshot = latestProject
+        val meta = MetadataBuilder.build(snapshot.title, snapshot.script, snapshot.topic)
+        val text = buildString {
+            append(meta.title)
+            if (meta.description.isNotBlank()) append("\n\n").append(meta.description)
+            if (meta.hashtags.isNotEmpty()) append("\n\n").append(meta.hashtags.joinToString(" "))
+        }
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("video metadata", text))
+        actionNotice = "متن انتشار کپی شد."
+    }
+
+    // Keep drafts in sync when the saved script changes from outside (generation, approval).
+    LaunchedEffect(project.scriptJson) {
+        val saved = latestProject.script?.scenes?.map { it.narration } ?: emptyList()
+        if (!draftsDirty) drafts = saved
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            sampleJob?.cancel()
+            fullJob?.cancel()
+            framesJob?.cancel()
+            previewAudio.release()
         }
     }
 
-    // Any change to code or narration settings makes an old export result stale.
-    LaunchedEffect(html, project.narrationMode, project.voiceName, project.speechRate) {
+    // New project from the home composer: write the script once.
+    LaunchedEffect(autoStartScript, project.id) {
+        if (autoStartScript && plan == null && html.isBlank() && !genState.running && genState.error == null) {
+            generationManager.startScript(latestProject, aspect, duration)
+        }
+    }
+
+    // Scenario approved: build the first-sentence voice sample when it is missing.
+    LaunchedEffect(step, project.id, project.sampleAudioPath, plan != null) {
+        if (step != ConversationStep.SAMPLE || plan == null) return@LaunchedEffect
+        if (fileExists(project.sampleAudioPath)) return@LaunchedEffect
+        if (!sampleBusy && sampleError == null) {
+            val key = "${project.id}:${project.scriptJson.length}:${project.scriptJson.hashCode()}"
+            if (autoSampleKey != key) {
+                autoSampleKey = key
+                generateSample()
+            }
+        }
+    }
+
+    // Sample approved: build the full narration WAV and timeline when it is missing.
+    LaunchedEffect(step, project.id, project.fullAudioPath, project.timingsJson) {
+        if (step != ConversationStep.FULL_AUDIO) return@LaunchedEffect
+        if (!fullBusy && fullError == null && project.fullAudioPath.isBlank()) {
+            val key = "${project.id}:${project.timingsJson.hashCode()}:${project.sampleAudioPath}"
+            if (autoFullKey != key) {
+                autoFullKey = key
+                generateFull()
+            }
+        }
+    }
+
+    // Full narration ready and no animation code yet: write the animation code once.
+    LaunchedEffect(step, html.isBlank(), genState.running, genState.error, plan != null, timingsFresh) {
+        if (step != ConversationStep.FRAMES || plan == null || !timingsFresh) return@LaunchedEffect
+        if (html.isBlank() && !genState.running && genState.error == null) {
+            val key = "${project.id}:${project.timingsJson.hashCode()}"
+            if (autoAnimationKey != key) {
+                autoAnimationKey = key
+                generationManager.startAnimation(latestProject, aspect, duration, plan, timings)
+            }
+        }
+    }
+
+    // Animation code present but frames missing or outdated: capture the three frames once.
+    LaunchedEffect(step, html, project.timingsJson, project.subtitleStyle, framesBusy, framesError, showCodeSheet, project.framePaths) {
+        if (step != ConversationStep.FRAMES || html.isBlank() || framesBusy || framesError != null || showCodeSheet) {
+            return@LaunchedEffect
+        }
+        if (ConversationFlow.framesReady(project, { fileExists(it) })) return@LaunchedEffect
+        val key = "${project.id}:${html.hashCode()}:${project.timingsJson.hashCode()}:${project.subtitleStyle}"
+        if (autoFramesKey != key) {
+            autoFramesKey = key
+            captureFrames()
+        }
+    }
+
+    // An old export result becomes stale when the code, script or audio settings change.
+    LaunchedEffect(html, project.scriptJson, project.narrationMode, project.voiceName, project.speechRate, project.subtitleStyle, project.musicEnabled, project.sfxEnabled, project.musicVolume) {
         val st = exportManager.state.value
         if (st is ExportState.Done || st is ExportState.Failed || st is ExportState.Cancelled) {
             exportManager.reset()
         }
     }
 
-    // Remember the last exported file on the project (shown on home cards).
-    LaunchedEffect(exportState) {
-        val st = exportState
-        if (st is ExportState.Done && project.lastExportName != st.fileName) {
-            saveProject(ProjectOps.recordExport(project, st.fileName, now()))
-        }
+    // Keep the code sheet in sync with generated code and restores.
+    LaunchedEffect(project.html) {
+        if (!showCodeSheet && codeText.trim() != project.html.trim()) codeText = project.html
     }
 
-    // Auto-validate and auto-save code edits (debounced).
-    LaunchedEffect(codeText, tab) {
-        if (tab != 1 || generating) return@LaunchedEffect
+    // Auto-validate and auto-save code edits inside the code sheet (debounced, coalesced history).
+    // The effect is keyed on the text only, so closing the sheet does not cancel a pending save.
+    LaunchedEffect(codeText) {
+        if (!showCodeSheet) return@LaunchedEffect
         val trimmed = codeText.trim()
-        if (trimmed == project.html) {
+        if (trimmed == latestProject.html) {
             codeError = null
             return@LaunchedEffect
         }
-        delay(400)
+        delay(700)
         if (trimmed.isBlank()) {
             codeError = "کد خالی است."
             return@LaunchedEffect
         }
-        val check = ContractValidator.validate(trimmed)
+        val check = ContractValidator.validate(trimmed, duration.toDouble())
         if (check.valid) {
             codeError = null
-            if (trimmed != project.html) {
-                playing = false
-                commitHtml(trimmed, "قبل از ویرایش کد")
-            }
+            playing = false
+            previewAudio.stop()
+            var updated = ProjectOps.setHtml(
+                latestProject,
+                trimmed,
+                ProjectOps.CODE_EDIT_NOTE,
+                now(),
+                ProjectOps.CODE_EDIT_COALESCE_MS,
+            )
+            updated = ProjectOps.invalidateFrames(updated, now())
+            exportManager.reset()
+            onSave(updated)
         } else {
             codeError = "کد معتبر نیست:\n${check.message}"
         }
     }
 
-    val parsedNarration = remember(html) { NarrationParser.parse(html) }
-    val previewCues = (parsedNarration as? NarrationParse.Ok)?.cues.orEmpty()
-    val previewOverlayJs = remember(html, project.narrationMode, speechRate, duration) {
-        if (narrationMode.subtitlesOn && previewCues.isNotEmpty()) {
-            val durations = previewCues.map { NarrationTiming.estimateDurationMs(it.text.trim(), speechRate) }
-            SubtitleOverlay.buildJs(NarrationTiming.build(previewCues, durations, duration))
-        } else {
-            ""
-        }
+    val sampleDurationMs = remember(project.sampleAudioPath, sampleVersion) { wavDurationMs(project.sampleAudioPath) }
+    val fullDurationMs = remember(project.fullAudioPath) { wavDurationMs(project.fullAudioPath) }
+    val validCurrentHtml = remember(html, duration) {
+        html.isNotBlank() && ContractValidator.validate(html, duration.toDouble()).valid
     }
-
-    var sheetRate by remember(speechRate) { mutableFloatStateOf(speechRate) }
-
-    fun pickVoice(name: String) {
-        saveProject(project.copy(voiceName = name, updatedAt = now()))
-        previewTts.stop()
-        if (ttsReady == true) {
-            val ok = previewTts.applyVoice(name)
-            previewTts.setSpeechRate(sheetRate)
-            ttsMessage = when {
-                ok -> null
-                name.isBlank() -> TTS_FA_VOICE_MISSING_HELP
-                else -> "صدای انتخاب‌شده روی گوشی پیدا نشد."
-            }
+    val liveDone = exportState as? ExportState.Done
+    val doneReached = step == ConversationStep.DONE
+    val finalDone: ExportState.Done? = when {
+        liveDone != null && liveDone.projectId == project.id -> liveDone
+        project.hasExport -> {
+            val meta = MetadataBuilder.build(project.title, plan, project.topic)
+            ExportState.Done(
+                uri = Uri.parse(project.lastExportUri),
+                displayPath = project.lastExportDisplayPath,
+                fileName = project.lastExportName,
+                sizeBytes = 0L,
+                hasAudio = narrationMode.narrationOn,
+                title = meta.title,
+                description = meta.description,
+                hashtags = meta.hashtags,
+                projectId = project.id,
+            )
         }
+        else -> null
     }
-
-    fun playSample() {
-        if (ttsReady != true) {
-            ttsMessage = TTS_ENGINE_MISSING_HELP
-            return
-        }
-        val sample = previewCues.firstOrNull { it.text.isNotBlank() }?.text?.trim()
-            ?: "سلام. این نمونه صدای روایت پیکسل استودیو است."
-        when {
-            project.voiceName.isBlank() && !ttsFaAvailable -> ttsMessage = TTS_FA_VOICE_MISSING_HELP
-            !previewTts.applyVoice(project.voiceName) -> ttsMessage = if (project.voiceName.isBlank()) {
-                TTS_FA_VOICE_MISSING_HELP
-            } else {
-                "صدای انتخاب‌شده روی گوشی پیدا نشد. صدای دیگری انتخاب کنید."
-            }
-            else -> {
-                previewTts.setSpeechRate(sheetRate)
-                ttsMessage = null
-                previewTts.speak(sample)
-            }
-        }
-    }
-
-    fun selectTab(index: Int) {
-        if (index == 1 && codeText.isBlank() && project.html.isNotBlank()) {
-            codeText = project.html
-            codeError = null
-        }
-        tab = index
-    }
+    val framesReady = ConversationFlow.framesReady(project, { fileExists(it) })
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -389,448 +701,498 @@ fun EditorScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-        bottomBar = {
-            EditorBottomBar(
-                generating = generating,
-                exportState = exportState,
-                htmlBlank = project.html.isBlank(),
-                genError = genError,
-                actionNotice = actionNotice,
-                onOpenSettings = onOpenSettings,
-                onPrimary = { if (project.html.isBlank()) startGenerate() else startExport() },
-                onCancel = { exportManager.cancel() },
-                onShare = {
-                    val st = exportState as? ExportState.Done
-                    if (st != null) {
-                        actionNotice = if (FileActions.shareVideo(context, st.uri)) null else "برنامه‌ای برای اشتراک‌گذاری پیدا نشد."
+                actions = {
+                    Box {
+                        IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "گزینه‌های بیشتر")
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("تغییر نام پروژه") },
+                                onClick = {
+                                    showMenu = false
+                                    renameText = latestProject.title
+                                    showRename = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("ساخت دوباره سناریو") },
+                                enabled = plan != null && !genState.running && project.topic.isNotBlank(),
+                                onClick = {
+                                    showMenu = false
+                                    playing = false
+                                    previewAudio.stop()
+                                    exportManager.reset()
+                                    draftsDirty = false
+                                    generationManager.startScript(latestProject, aspect, duration)
+                                },
+                            )
+                        }
                     }
                 },
-                onOpenVideo = {
-                    val st = exportState as? ExportState.Done
-                    if (st != null) {
-                        actionNotice = if (FileActions.openVideo(context, st.uri)) null else "پخش‌کننده‌ای برای ویدیو پیدا نشد."
-                    }
-                },
-                onOpenFolder = {
-                    actionNotice = if (FileActions.openFolder(context, OutputNaming.RELATIVE_PATH)) null else "برنامه فایل‌منیجر برای باز کردن پوشه پیدا نشد."
-                },
-                onRegenerate = { startGenerate() },
-                onRename = {
-                    renameText = project.title
-                    showRename = true
-                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            PixelSegmented(
-                options = listOf("پیش‌نمایش", "کد"),
-                selectedIndex = tab,
-                onSelect = { selectTab(it) },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+            // Regenerating the script while a scenario already exists.
+            if (plan != null && genState.running) {
+                MessageCard {
+                    StepProgressRow(
+                        text = genState.stage.ifBlank { "در حال نوشتن سناریو…" },
+                        onCancel = { generationManager.cancel(project.id) },
+                    )
+                }
+            }
+            if (plan != null && genState.error != null) {
+                ErrorCard(
+                    message = genState.error.orEmpty(),
+                    actionLabel = "تنظیمات هوش مصنوعی",
+                    onAction = onOpenSettings,
+                )
+            }
 
-            if (tab == 0) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    BoxWithConstraints(
+            // 1. Scenario card.
+            if (plan == null) {
+                MessageCard {
+                    Text(
+                        text = if (genState.running) "در حال نوشتن سناریو" else "سناریوی ویدیو",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    when {
+                        genState.running -> StepProgressRow(
+                            text = genState.stage.ifBlank { "در حال نوشتن سناریو…" },
+                            onCancel = { generationManager.cancel(project.id) },
+                        )
+                        genState.error != null -> ErrorCard(
+                            message = genState.error.orEmpty(),
+                            actionLabel = "تنظیمات هوش مصنوعی",
+                            onAction = onOpenSettings,
+                        )
+                        else -> {
+                            genState.notice?.let { MutedText(it) }
+                            MutedText("سناریو برای موضوع «${project.topic}» ساخته می‌شود.")
+                            PrimaryAction(
+                                text = if (project.topic.isBlank()) "موضوع خالی است" else "ساخت سناریو",
+                                enabled = project.topic.isNotBlank() && !genState.running,
+                                onClick = {
+                                    generationManager.clearError(project.id)
+                                    generationManager.startScript(latestProject, aspect, duration)
+                                },
+                            )
+                        }
+                    }
+                }
+            } else if (!doneReached && step == ConversationStep.SCENARIO) {
+                MessageCard {
+                    Text("سناریو", style = MaterialTheme.typography.titleMedium)
+                    genState.notice?.let { MutedText(it) }
+                    MutedText("متن هر صحنه را بخوانید یا ویرایش کنید، سپس سناریو را تأیید کنید.")
+                    plan.scenes.forEachIndexed { index, scene ->
+                        OutlinedTextField(
+                            value = drafts.getOrElse(index) { scene.narration },
+                            onValueChange = { value ->
+                                val list = drafts.toMutableList()
+                                while (list.size < plan.scenes.size) list.add("")
+                                list[index] = value
+                                drafts = list
+                                draftsDirty = true
+                                scenarioError = null
+                            },
+                            label = { Text("صحنه ${faInt(index + 1)}") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2,
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    scenarioError?.let { ErrorCard(it) }
+                    PrimaryAction(
+                        text = "تأیید سناریو",
+                        enabled = !genState.running && drafts.size >= plan.scenes.size && drafts.all { it.isNotBlank() },
+                        onClick = {
+                            val clean = plan.scenes.mapIndexed { index, scene ->
+                                scene.copy(narration = drafts.getOrElse(index) { scene.narration }.trim())
+                            }
+                            if (clean.isEmpty() || clean.any { it.narration.isBlank() }) {
+                                scenarioError = "متن همه صحنه‌ها باید نوشته شود."
+                            } else {
+                                playing = false
+                                previewAudio.stop()
+                                exportManager.reset()
+                                draftsDirty = false
+                                onSave(ProjectOps.approveScenario(latestProject, plan.copy(scenes = clean), now()))
+                            }
+                        },
+                    )
+                }
+            } else {
+                CompletedStepRow("سناریو تأیید شد")
+            }
+
+            // 2. Voice sample card.
+            if (plan != null && project.scenarioApproved) {
+                if (!doneReached && step == ConversationStep.SAMPLE) {
+                    MessageCard {
+                        Text("نمونه صدا", style = MaterialTheme.typography.titleMedium)
+                        val firstSentence = ConversationFlow.sampleSpeechText(plan)
+                        if (firstSentence.isNotBlank()) {
+                            Text(firstSentence, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        MutedText("نمونه از جمله اول سناریو ساخته می‌شود تا صدای روایت را پیش از ساخت کامل بشنوید.")
+                        when {
+                            sampleBusy -> StepProgressRow(
+                                text = "در حال ساخت نمونه صدا…",
+                                onCancel = {
+                                    sampleJob?.cancel()
+                                    sampleJob = null
+                                    sampleBusy = false
+                                    previewAudio.stop()
+                                },
+                            )
+                            sampleError != null -> ErrorCard(
+                                message = sampleError.orEmpty(),
+                            )
+                            else -> {
+                                if (fileExists(project.sampleAudioPath)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        SecondaryAction("پخش نمونه") { playAudioFile(project.sampleAudioPath) }
+                                        sampleDurationMs?.let { MutedText(formatSeconds(it)) }
+                                    }
+                                } else {
+                                    MutedText("نمونه صدا هنوز ساخته نشده است.")
+                                }
+                            }
+                        }
+                        PrimaryAction(
+                            text = "تأیید صدا",
+                            enabled = !sampleBusy && fileExists(project.sampleAudioPath),
+                            onClick = {
+                                previewAudio.stop()
+                                onSave(ProjectOps.approveSample(latestProject, now()))
+                            },
+                        )
+                        SecondaryAction(
+                            text = "نمونه دیگر",
+                            enabled = !sampleBusy,
+                            onClick = {
+                                sampleError = null
+                                generateSample()
+                            },
+                        )
+                    }
+                } else {
+                    CompletedStepRow("صدا تأیید شد")
+                }
+            }
+
+            // 3. Full narration card.
+            if (plan != null && project.sampleApproved) {
+                val fullComplete = timingsFresh && fileExists(project.fullAudioPath)
+                if (!doneReached && step == ConversationStep.FULL_AUDIO) {
+                    MessageCard {
+                        Text("روایت کامل", style = MaterialTheme.typography.titleMedium)
+                        MutedText("روایت همه صحنه‌ها با همان صدای نمونه ساخته می‌شود و زمان‌بندی آن با ویدیو هماهنگ می‌ماند.")
+                        when {
+                            fullBusy -> StepProgressRow(
+                                text = fullStage,
+                                onCancel = {
+                                    fullJob?.cancel()
+                                    fullJob = null
+                                    fullBusy = false
+                                    previewAudio.stop()
+                                    fullStage = "در حال ساخت روایت کامل…"
+                                },
+                            )
+                            fullError != null -> ErrorCard(
+                                message = fullError.orEmpty(),
+                                actionLabel = "تلاش دوباره",
+                                onAction = {
+                                    fullError = null
+                                    generateFull()
+                                },
+                            )
+                            else -> {
+                                MutedText("ساخت روایت کامل متوقف شد.")
+                                SecondaryAction("ساخت دوباره روایت") {
+                                    fullError = null
+                                    generateFull()
+                                }
+                            }
+                        }
+                    }
+                } else if (fullComplete) {
+                    CompletedStepRow(
+                        text = "روایت کامل آماده شد" + (fullDurationMs?.let { " · ${formatSeconds(it)}" } ?: ""),
+                        trailing = {
+                            SecondaryAction("پخش روایت") { playAudioFile(project.fullAudioPath) }
+                        },
+                    )
+                }
+            }
+
+            // 4. Build message with the code link, then the frames card.
+            if (plan != null && project.sampleApproved && timingsFresh) {
+                if (html.isBlank()) {
+                    if (!doneReached && step == ConversationStep.FRAMES) {
+                        MessageCard {
+                            Text("کد انیمیشن", style = MaterialTheme.typography.titleMedium)
+                            when {
+                                genState.running -> StepProgressRow(
+                                    text = genState.stage.ifBlank { "در حال نوشتن کد انیمیشن…" },
+                                    onCancel = { generationManager.cancel(project.id) },
+                                )
+                                genState.error != null -> {
+                                    ErrorCard(
+                                        message = genState.error.orEmpty(),
+                                        actionLabel = "تنظیمات هوش مصنوعی",
+                                        onAction = onOpenSettings,
+                                    )
+                                    SecondaryAction("تلاش دوباره") {
+                                        generationManager.clearError(project.id)
+                                        generationManager.startAnimation(latestProject, aspect, duration, plan, timings)
+                                    }
+                                }
+                                else -> {
+                                    genState.notice?.let { MutedText(it) }
+                                    MutedText("کد انیمیشن هنوز ساخته نشده است.")
+                                    SecondaryAction("ساخت کد انیمیشن") {
+                                        generationManager.startAnimation(latestProject, aspect, duration, plan, timings)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val ratio = aspect.logicalWidth.toFloat() / aspect.logicalHeight.toFloat()
-                        val maxPreviewHeight = 380.dp
-                        val previewWidth = if (maxWidth / ratio <= maxPreviewHeight) maxWidth else maxPreviewHeight * ratio
-                        Box(
-                            modifier = Modifier
-                                .width(previewWidth)
-                                .aspectRatio(ratio)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Black)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "کد انیمیشن ساخته شد",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                codeText = latestProject.html
+                                codeError = null
+                                showCodeSheet = true
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("نمایش کد")
+                        }
+                    }
+
+                    if (!doneReached && step == ConversationStep.FRAMES) {
+                        MessageCard {
+                            Text("نماهای پیش‌نمایش", style = MaterialTheme.typography.titleMedium)
+                            MutedText("سه نمای ابتدا، وسط و انتها از خود انیمیشن گرفته می‌شود.")
+                            when {
+                                framesBusy -> StepProgressRow(
+                                    text = framesStage,
+                                    onCancel = {
+                                        framesJob?.cancel()
+                                        framesJob = null
+                                        framesBusy = false
+                                        previewAudio.stop()
+                                    },
+                                )
+                                framesError != null -> ErrorCard(
+                                    message = framesError.orEmpty(),
+                                    actionLabel = "تلاش دوباره",
+                                    onAction = {
+                                        framesError = null
+                                        captureFrames()
+                                    },
+                                )
+                                framesReady -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        ConversationFlow.FRAME_LABELS.forEachIndexed { index, label ->
+                                            FramePreview(
+                                                path = project.framePaths.getOrElse(index) { "" },
+                                                label = label,
+                                                version = framesVersion,
+                                                ratio = aspect.logicalWidth.toFloat() / aspect.logicalHeight.toFloat(),
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> MutedText("نماها هنوز ساخته نشده‌اند.")
+                            }
+                            if (framesReady) {
+                                PrimaryAction(
+                                    text = "تأیید نماها",
+                                    enabled = !framesBusy,
+                                    onClick = {
+                                        playing = false
+                                        previewAudio.stop()
+                                        t = 0.0
+                                        onSave(ProjectOps.approveFrames(latestProject, now()))
+                                    },
+                                )
+                                SecondaryAction(
+                                    text = "بازسازی",
+                                    enabled = !framesBusy,
+                                    onClick = {
+                                        framesError = null
+                                        captureFrames()
+                                    },
+                                )
+                            } else if (!framesBusy && framesError == null) {
+                                SecondaryAction("ساخت نماها") { captureFrames() }
+                            }
+                        }
+                    } else if (step.ordinal > ConversationStep.FRAMES.ordinal || doneReached) {
+                        CompletedStepRow("نماها تأیید شد")
+                    }
+                }
+            }
+
+            // 5. Inline video preview and MP4 export.
+            if (plan != null && timingsFresh && project.framesApproved) {
+                if (!doneReached && step == ConversationStep.PREVIEW) {
+                    MessageCard {
+                        Text("پیش‌نمایش ویدیو", style = MaterialTheme.typography.titleMedium)
+                        BoxWithConstraints(
+                            modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            when {
-                                html.isNotBlank() -> PreviewWebView(
+                            val ratio = aspect.logicalWidth.toFloat() / aspect.logicalHeight.toFloat()
+                            val maxPreviewHeight = 380.dp
+                            val previewWidth = if (maxWidth / ratio <= maxPreviewHeight) maxWidth else maxPreviewHeight * ratio
+                            Box(
+                                modifier = Modifier
+                                    .width(previewWidth)
+                                    .aspectRatio(ratio)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.Black)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PreviewWebView(
                                     html = html,
-                                    aspect = aspect,
                                     t = t,
                                     playing = playing,
                                     durationSeconds = duration,
                                     overlayJs = previewOverlayJs,
                                     onTime = { t = it },
+                                    onLoop = { startPreviewAudio(0.0) },
+                                    onError = { previewError = it },
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                                generating -> Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
-                                    Text(
-                                        "در حال نوشتن کد انیمیشن…",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White,
-                                    )
-                                }
-                                else -> Text(
-                                    "هنوز انیمیشنی ساخته نشده",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(16.dp),
-                                )
                             }
                         }
-                    }
-
-                    if (html.isNotBlank()) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Surface(
-                                onClick = { playing = !playing },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (playing) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_pause),
-                                            contentDescription = "توقف",
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Default.PlayArrow,
-                                            contentDescription = "پخش",
-                                            modifier = Modifier.size(24.dp),
-                                        )
-                                    }
-                                }
-                            }
+                            SecondaryAction(if (playing) "توقف" else "پخش") { togglePlay() }
                             Slider(
                                 value = t.toFloat().coerceIn(0f, duration.toFloat()),
-                                onValueChange = {
+                                onValueChange = { value ->
                                     playing = false
-                                    t = it.toDouble()
+                                    previewAudio.stop()
+                                    t = value.toDouble()
                                 },
                                 valueRange = 0f..duration.toFloat(),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 6.dp),
-                            )
-                            Text(
-                                text = "${faInt(t.toInt().coerceIn(0, duration))} از ${faInt(duration)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
                             )
                         }
-
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            PixelChip(
-                                text = if (narrationMode.narrationOn) "روایت روشن" else "روایت خاموش",
-                                selected = narrationMode.narrationOn,
-                                onClick = {
-                                    playing = false
-                                    previewTts.stop()
-                                    saveProject(ProjectOps.setNarrationOn(project, !narrationMode.narrationOn, now()))
+                            MutedText(formatClock(t))
+                            MutedText(formatClock(duration.toDouble()))
+                        }
+                        previewError?.let { error ->
+                            ErrorCard(
+                                message = error,
+                                actionLabel = "نمایش کد",
+                                onAction = {
+                                    previewError = null
+                                    codeText = latestProject.html
+                                    codeError = null
+                                    showCodeSheet = true
                                 },
-                                enabled = !generating,
-                                compact = true,
-                            )
-                            PixelChip(
-                                text = if (narrationMode.subtitlesOn) "زیرنویس روشن" else "زیرنویس خاموش",
-                                selected = narrationMode.subtitlesOn,
-                                onClick = {
-                                    saveProject(ProjectOps.setSubtitlesOn(project, !narrationMode.subtitlesOn, now()))
-                                },
-                                enabled = !generating && narrationMode.narrationOn,
-                                compact = true,
-                            )
-                            if (narrationMode.narrationOn) {
-                                PixelChip(
-                                    text = "صدا · ${faDigits(String.format(Locale.US, "%.2f", speechRate))}×",
-                                    selected = false,
-                                    onClick = { showVoiceSheet = true },
-                                    enabled = !generating,
-                                    compact = true,
-                                )
-                            }
-                        }
-
-                        if (narrationMode.narrationOn && previewCues.isEmpty()) {
-                            val msg = when (parsedNarration) {
-                                is NarrationParse.Invalid ->
-                                    "متن روایت این کد نامعتبر است: ${parsedNarration.reason} ویدیو بی‌صدا ساخته می‌شود."
-                                else ->
-                                    "این کد متن روایت (window.__narration) ندارد؛ ویدیو بی‌صدا ساخته می‌شود."
-                            }
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
                             )
                         }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        val status = when {
-                            generating -> "در حال ساخت کد…"
-                            codeError != null -> "کد نامعتبر است؛ نسخه قبلی فعال می‌ماند"
-                            codeText.trim() != project.html -> "در حال بررسی و ذخیره خودکار…"
-                            project.html.isNotBlank() -> "کد معتبر · ذخیره خودکار"
-                            else -> "کدی وجود ندارد"
+                        previewAudioMessage?.let { MutedText(it) }
+                        when (val st = exportState) {
+                            is ExportState.Preparing -> StepProgressRow(
+                                text = st.message,
+                                onCancel = { exportManager.cancel() },
+                            )
+                            is ExportState.Running -> StepProgressRow(
+                                text = "در حال ساخت ویدیو… ${faInt(st.percent)}٪ (${faInt(st.frame)} از ${faInt(st.total)})",
+                                onCancel = { exportManager.cancel() },
+                            )
+                            is ExportState.Failed -> ErrorCard(
+                                message = st.message,
+                            )
+                            is ExportState.Cancelled -> MutedText("خروجی لغو شد. فایلی ساخته نشد.")
+                            else -> Unit
                         }
-                        Text(
-                            text = status,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (codeError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
+                        actionNotice?.let { MutedText(it) }
+                        val exportBusy = exportState is ExportState.Preparing || exportState is ExportState.Running
+                        PrimaryAction(
+                            text = "تأیید و ساخت MP4",
+                            enabled = !exportBusy && validCurrentHtml,
+                            onClick = { startExport() },
                         )
-                        if (project.htmlHistory.isNotEmpty()) {
-                            PixelChip(
-                                text = "نسخه‌ها (${faInt(project.htmlHistory.size)})",
-                                selected = false,
-                                onClick = { showHistorySheet = true },
-                                compact = true,
-                            )
+                        if (!validCurrentHtml) {
+                            MutedText("کد فعلی معتبر نیست؛ از «نمایش کد» اصلاح کنید.")
                         }
                     }
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        OutlinedTextField(
-                            value = codeText,
-                            onValueChange = {
-                                codeText = it
-                                codeError = null
-                            },
-                            textStyle = TextStyle(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                            ),
-                            shape = MaterialTheme.shapes.medium,
-                            enabled = !generating,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(340.dp),
-                        )
-                    }
-                    codeError?.let { msg ->
-                        ErrorCard(
-                            message = msg,
-                            actionLabel = "بازگردانی به کد ذخیره‌شده",
-                            onAction = {
-                                codeText = project.html
-                                codeError = null
-                            },
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
+                } else if (doneReached) {
+                    CompletedStepRow("پیش‌نمایش تأیید شد")
                 }
             }
-        }
-    }
 
-    if (showVoiceSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = {
-                showVoiceSheet = false
-                previewTts.stop()
-            },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("صدا و سرعت روایت", style = MaterialTheme.typography.titleMedium)
-                MutedText("روایت روی خود گوشی و بدون اینترنت ساخته می‌شود.")
-                when (ttsReady) {
-                    null -> MutedText("در حال بررسی موتور صدای گوشی…")
-                    false -> ErrorCard(TTS_ENGINE_MISSING_HELP)
-                    true -> {
-                        if (!ttsFaAvailable) ErrorCard(TTS_FA_VOICE_MISSING_HELP)
-                        val faVoices = ttsVoices.filter { it.locale.language.equals("fa", true) }
-                            .sortedBy { if (it.isNetworkConnectionRequired) 1 else 0 }
-                        val otherVoices = ttsVoices.filter { !it.locale.language.equals("fa", true) }
-                            .sortedWith(
-                                compareBy(
-                                    { if (it.isNetworkConnectionRequired) 1 else 0 },
-                                    { it.locale.toLanguageTag() },
-                                    { it.name },
-                                ),
-                            )
-                        val selectedVoice = ttsVoices.firstOrNull { it.name == project.voiceName }
-                        Spacer(Modifier.height(4.dp))
-                        MutedText("صدا")
-                        SelectRow(
-                            text = "صدای پیش‌فرض فارسی (fa-IR)",
-                            selected = project.voiceName.isBlank(),
-                            secondary = if (ttsFaAvailable) null else "روی گوشی فعال نیست",
-                            onClick = { pickVoice("") },
-                        )
-                        faVoices.forEach { v ->
-                            SelectRow(
-                                text = v.name,
-                                selected = project.voiceName == v.name,
-                                secondary = if (v.isNetworkConnectionRequired) "نیازمند اینترنت (تأییدنشده)" else "فارسی",
-                                onClick = { pickVoice(v.name) },
-                            )
-                        }
-                        if (otherVoices.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            MutedText("صدای زبان دیگر (تأییدنشده برای فارسی)")
-                            otherVoices.take(20).forEach { v ->
-                                SelectRow(
-                                    text = "${v.locale.toLanguageTag()} — ${v.name}",
-                                    selected = project.voiceName == v.name,
-                                    secondary = if (v.isNetworkConnectionRequired) "نیازمند اینترنت" else null,
-                                    onClick = { pickVoice(v.name) },
-                                )
-                            }
-                        }
-                        if (project.voiceName.isNotBlank() && selectedVoice != null &&
-                            !selectedVoice.locale.language.equals("fa", true)
-                        ) {
-                            Text(
-                                "هشدار: این صدا فارسی نیست؛ تلفظ فارسی درست نخواهد بود.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "سرعت صدا: ${faDigits(String.format(Locale.US, "%.2f", sheetRate))}×",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Slider(
-                            value = sheetRate,
-                            onValueChange = { sheetRate = ((it * 20f).roundToInt() / 20f).coerceIn(0.8f, 1.4f) },
-                            onValueChangeFinished = {
-                                saveProject(project.copy(speechRate = sheetRate, updatedAt = now()))
-                            },
-                            valueRange = 0.8f..1.4f,
-                            steps = 11,
-                        )
-                        OutlinedButton(
-                            onClick = { playSample() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) { Text("پخش نمونه صدا") }
-                        ttsMessage?.let { msg ->
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+            // 6. Final card.
+            if (doneReached) {
+                val done = finalDone
+                if (done != null) {
+                    FinalCard(
+                        done = done,
+                        notice = actionNotice,
+                        onShare = {
+                            actionNotice = if (FileActions.shareVideo(context, done.uri)) null else "برنامه‌ای برای اشتراک‌گذاری پیدا نشد."
+                        },
+                        onOpenVideo = {
+                            actionNotice = if (FileActions.openVideo(context, done.uri)) null else "پخش‌کننده‌ای برای ویدیو پیدا نشد."
+                        },
+                        onOpenFolder = {
+                            actionNotice = if (FileActions.openFolder(context, OutputNaming.RELATIVE_PATH)) null else "برنامه فایل‌مدیر برای باز کردن پوشه پیدا نشد."
+                        },
+                        onCopyMetadata = { copyMetadata() },
+                    )
                 }
             }
-        }
-    }
-
-    if (showHistorySheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val dateFormat = remember { SimpleDateFormat("MM/dd HH:mm", Locale.US) }
-        ModalBottomSheet(
-            onDismissRequest = { showHistorySheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("نسخه‌های قبلی کد", style = MaterialTheme.typography.titleMedium)
-                MutedText("با برگشت به هر نسخه، کد فعلی هم در همین فهرست نگه داشته می‌شود.")
-                project.htmlHistory.forEachIndexed { index, version ->
-                    Surface(
-                        onClick = { restoreVersion(index) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Transparent,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_history),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = version.note.ifBlank { "نسخه قبلی" },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${faDigits(dateFormat.format(Date(version.savedAt)))} · ${faInt(version.html.length)} کاراکتر",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                text = "برگرداندن",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-            }
+            Spacer(Modifier.height(12.dp))
         }
     }
 
@@ -842,22 +1204,21 @@ fun EditorScreen(
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
-                    singleLine = true,
                     label = { Text("نام پروژه") },
-                    shape = MaterialTheme.shapes.medium,
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val clean = renameText.trim()
-                        if (clean.isNotEmpty()) {
-                            saveProject(ProjectOps.rename(project, clean, now()))
+                        val newTitle = renameText.trim()
+                        if (newTitle.isNotEmpty()) {
+                            onSave(ProjectOps.rename(latestProject, newTitle, now()))
+                            showRename = false
                         }
-                        showRename = false
                     },
-                    enabled = renameText.isNotBlank(),
+                    enabled = renameText.trim().isNotEmpty(),
                 ) { Text("ذخیره") }
             },
             dismissButton = {
@@ -865,184 +1226,265 @@ fun EditorScreen(
             },
         )
     }
+
+    if (showCodeSheet) {
+        CodeSheet(
+            code = codeText,
+            error = codeError,
+            history = project.htmlHistory,
+            onCodeChange = { codeText = it },
+            onRestore = { index -> restoreVersion(index) },
+            onDismiss = { showCodeSheet = false },
+        )
+    }
 }
 
-/** Bottom action area: one primary button whose state changes, plus one small overflow menu. */
 @Composable
-private fun EditorBottomBar(
-    generating: Boolean,
-    exportState: ExportState,
-    htmlBlank: Boolean,
-    genError: String?,
-    actionNotice: String?,
-    onOpenSettings: () -> Unit,
-    onPrimary: () -> Unit,
-    onCancel: () -> Unit,
+private fun MessageCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun CompletedStepRow(text: String, trailing: (@Composable () -> Unit)? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Default.Check,
+            contentDescription = "انجام شد",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun PrimaryAction(
+    text: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.small,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp),
+    ) {
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SecondaryAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(text)
+    }
+}
+
+@Composable
+private fun StepProgressRow(text: String, onCancel: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (onCancel != null) {
+            TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("لغو") }
+        }
+    }
+}
+
+@Composable
+private fun FramePreview(path: String, label: String, version: Int, ratio: Float, modifier: Modifier = Modifier) {
+    val bitmap = remember(path, version) {
+        if (path.isBlank()) null else runCatching {
+            val file = File(path)
+            if (!file.exists()) null else BitmapFactory.decodeFile(path)?.asImageBitmap()
+        }.getOrNull()
+    }
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(ratio)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = label,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun FinalCard(
+    done: ExportState.Done,
+    notice: String?,
     onShare: () -> Unit,
     onOpenVideo: () -> Unit,
     onOpenFolder: () -> Unit,
-    onRegenerate: () -> Unit,
-    onRename: () -> Unit,
+    onCopyMetadata: () -> Unit,
 ) {
-    val busy = exportState is ExportState.Running || exportState is ExportState.Preparing
-    val doneState = exportState as? ExportState.Done
-    var menuOpen by remember { mutableStateOf(false) }
+    MessageCard {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text("ویدیو آماده شد", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        if (done.displayPath.isNotBlank()) {
+            Text(
+                text = done.displayPath,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        val details = buildString {
+            append(if (done.hasAudio) "دارای صدا" else "بی‌صدا")
+            if (done.sizeBytes > 0) {
+                val mb = (done.sizeBytes / (1024 * 1024)).toInt()
+                append(" · ")
+                append(faInt(mb))
+                append(" مگابایت")
+            }
+        }
+        Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (done.title.isNotBlank()) {
+            Text("عنوان: ${done.title}", style = MaterialTheme.typography.bodySmall)
+        }
+        if (done.description.isNotBlank()) {
+            Text(done.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (done.hashtags.isNotEmpty()) {
+            Text(done.hashtags.joinToString(" "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+        done.warning?.let { warn ->
+            Text(warn, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        PrimaryAction(text = "اشتراک‌گذاری ویدیو", onClick = onShare)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SecondaryAction("باز کردن ویدیو") { onOpenVideo() }
+            SecondaryAction("پوشه") { onOpenFolder() }
+        }
+        SecondaryAction("کپی متن انتشار") { onCopyMetadata() }
+        notice?.let { MutedText(it) }
+    }
+}
 
-    Surface(color = MaterialTheme.colorScheme.background) {
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CodeSheet(
+    code: String,
+    error: String?,
+    history: List<ir.pixelstudio.app.core.CodeVersion>,
+    onCodeChange: (String) -> Unit,
+    onRestore: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            genError?.let { msg ->
-                ErrorCard(
-                    message = msg,
-                    actionLabel = "تنظیمات هوش مصنوعی",
-                    onAction = onOpenSettings,
-                )
+            Text("کد انیمیشن", style = MaterialTheme.typography.titleMedium)
+            MutedText("تغییرات معتبر به‌طور خودکار ذخیره می‌شود. با تغییر کد، نماها دوباره ساخته می‌شوند.")
+            OutlinedTextField(
+                value = code,
+                onValueChange = onCodeChange,
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 10,
+                maxLines = 18,
+                textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp),
+            )
+            if (error != null) {
+                Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            when (val st = exportState) {
-                is ExportState.Failed -> ErrorCard(st.message)
-                is ExportState.Cancelled -> MutedText("خروجی لغو شد. فایلی ساخته نشد.")
-                else -> Unit
-            }
-            if (doneState != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "ویدیو ذخیره شد",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = doneState.displayPath,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val details = buildString {
-                        append(if (doneState.hasAudio) "دارای صدا" else "بی‌صدا")
-                        if (!doneState.srtPath.isNullOrBlank()) {
-                            append(" · زیرنویس: ")
-                            append(doneState.srtPath.substringAfterLast('/'))
-                        }
-                    }
-                    Text(
-                        text = details,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    doneState.warning?.let { warn ->
-                        Text(warn, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-            actionNotice?.let { MutedText(it) }
-
-            when {
-                generating -> Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp),
-                ) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                    Text("در حال ساخت کد انیمیشن…", style = MaterialTheme.typography.labelLarge)
-                }
-                busy -> Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    val label = when (exportState) {
-                        is ExportState.Running -> "در حال ساخت ویدیو… ${faInt(exportState.percent)}٪"
-                        is ExportState.Preparing -> exportState.message
-                        else -> ""
-                    }
-                    Button(
-                        onClick = {},
-                        enabled = false,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp),
-                    ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    OutlinedButton(
-                        onClick = onCancel,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.heightIn(min = 52.dp),
-                    ) { Text("لغو") }
-                }
-                doneState != null -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Button(
-                        onClick = onShare,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp),
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("اشتراک‌گذاری ویدیو")
-                    }
+            if (history.isNotEmpty()) {
+                Text("نسخه‌های قبلی", style = MaterialTheme.typography.titleSmall)
+                history.forEachIndexed { index, version ->
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TextButton(onClick = onOpenVideo, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("باز کردن ویدیو")
-                        }
-                        TextButton(onClick = onOpenFolder, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_folder),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = version.note.ifBlank { "نسخه قبلی" },
+                                style = MaterialTheme.typography.bodySmall,
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text("پوشه")
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Box {
-                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "گزینه‌های بیشتر")
-                            }
-                            EditorMenu(
-                                expanded = menuOpen,
-                                onDismiss = { menuOpen = false },
-                                onRegenerate = onRegenerate,
-                                onRename = onRename,
-                                canRegenerate = !htmlBlank,
+                            MutedText(
+                                faDigits(
+                                    java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US)
+                                        .format(java.util.Date(version.savedAt)),
+                                ),
                             )
                         }
-                    }
-                }
-                else -> Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Button(
-                        onClick = onPrimary,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp),
-                    ) { Text(if (htmlBlank) "ساخت انیمیشن" else "ساخت ویدیو") }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_expand_more),
-                                contentDescription = "گزینه‌های بیشتر",
-                            )
-                        }
-                        EditorMenu(
-                            expanded = menuOpen,
-                            onDismiss = { menuOpen = false },
-                            onRegenerate = onRegenerate,
-                            onRename = onRename,
-                            canRegenerate = !htmlBlank,
-                        )
+                        SecondaryAction("بازگردانی", enabled = version.html.isNotBlank()) { onRestore(index) }
                     }
                 }
             }
@@ -1050,62 +1492,34 @@ private fun EditorBottomBar(
     }
 }
 
-@Composable
-private fun EditorMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    onRegenerate: () -> Unit,
-    onRename: () -> Unit,
-    canRegenerate: Boolean,
-) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        DropdownMenuItem(
-            text = { Text("ساخت دوباره انیمیشن") },
-            enabled = canRegenerate,
-            onClick = {
-                onDismiss()
-                onRegenerate()
-            },
-        )
-        DropdownMenuItem(
-            text = { Text("تغییر نام پروژه") },
-            onClick = {
-                onDismiss()
-                onRename()
-            },
-        )
-    }
-}
-
 /**
- * Live preview WebView. JavaScript is enabled, but there is NO JavascriptInterface,
- * file access is disabled, network loads are blocked, and all sub-resource requests
- * are refused. Only console error text is read back for display.
+ * Preview WebView. Uses the exact same PagePreparer (pixel engine + app-owned clock) and
+ * SubtitleOverlay as export, so preview and exported frames match.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun PreviewWebView(
+private fun PreviewWebView(
     html: String,
-    aspect: AspectRatio,
     t: Double,
     playing: Boolean,
     durationSeconds: Int,
-    overlayJs: String = "",
+    overlayJs: String,
     onTime: (Double) -> Unit,
+    onLoop: () -> Unit,
+    onError: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    var webView by remember { mutableStateOf<WebView?>(null) }
     var ready by remember { mutableStateOf(false) }
+    var webView by remember { mutableStateOf<WebView?>(null) }
     val latestT by rememberUpdatedState(t)
-    val latestDuration by rememberUpdatedState(durationSeconds)
     val latestOnTime by rememberUpdatedState(onTime)
+    val latestOnLoop by rememberUpdatedState(onLoop)
+    val latestOnError by rememberUpdatedState(onError)
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
             WebView(ctx).apply {
-                @Suppress("DEPRECATION")
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = false
@@ -1135,7 +1549,12 @@ fun PreviewWebView(
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
-                    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean = true
+                    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                        if (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                            latestOnError("خطای صفحه: ${consoleMessage.message().take(160)}")
+                        }
+                        return true
+                    }
                 }
                 webView = this
             }
@@ -1146,26 +1565,13 @@ fun PreviewWebView(
         ready = false
         val wv = webView ?: return@LaunchedEffect
         if (html.isNotBlank()) {
-            wv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+            wv.loadDataWithBaseURL(null, PagePreparer.prepare(html), "text/html", "UTF-8", null)
         } else {
             wv.loadUrl("about:blank")
         }
     }
 
-    LaunchedEffect(ready, html) {
-        if (!ready) return@LaunchedEffect
-        val wv = webView ?: return@LaunchedEffect
-        val css = "html,body{margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;width:100vw;height:100vh}" +
-            "canvas#stage{display:block!important;width:100vw!important;height:100vh!important;image-rendering:pixelated!important;image-rendering:crisp-edges!important}"
-        wv.evaluateJavascript(
-            "(function(){var s=document.createElement('style');s.textContent=${
-                css.replace("\\", "\\\\").replace("\"", "\\\"")
-            };document.head.appendChild(s);return 'ok';})()",
-            null,
-        )
-    }
-
-    LaunchedEffect(ready, html, overlayJs) {
+    LaunchedEffect(ready, overlayJs) {
         if (!ready) return@LaunchedEffect
         val wv = webView ?: return@LaunchedEffect
         if (overlayJs.isNotBlank()) {
@@ -1176,13 +1582,24 @@ fun PreviewWebView(
                 null,
             )
         }
+        // Show the first frame immediately and surface contract errors.
+        wv.evaluateJavascript(PagePreparer.probeJs()) { value ->
+            val v = value.orEmpty()
+            if (v.contains("MISSING") || v.contains("ERR:") || v.contains("BAD_")) {
+                latestOnError("صفحه با قرارداد زمان سازگار نیست: ${v.trim('"').take(120)}")
+            }
+        }
     }
 
     LaunchedEffect(t, ready, html) {
         if (!ready) return@LaunchedEffect
         val wv = webView ?: return@LaunchedEffect
-        val ts = String.format(Locale.US, "%.4f", t)
-        wv.evaluateJavascript("(function(){try{window.__seek($ts);}catch(e){}})()", null)
+        wv.evaluateJavascript(PagePreparer.seekJs(t)) { value ->
+            val v = value.orEmpty()
+            if (v.contains("ERR:")) {
+                latestOnError("خطای انیمیشن در ثانیه ${String.format(Locale.US, "%.1f", t)}: ${v.trim('"').removePrefix("ERR:").take(140)}")
+            }
+        }
     }
 
     LaunchedEffect(playing, ready, html) {
@@ -1190,12 +1607,17 @@ fun PreviewWebView(
         var last = System.nanoTime()
         while (isActive) {
             delay(33)
-            val now = System.nanoTime()
-            val dt = (now - last) / 1_000_000_000.0
-            last = now
+            val nowNs = System.nanoTime()
+            val dt = (nowNs - last) / 1_000_000_000.0
+            last = nowNs
             var nt = latestT + dt
-            if (nt >= latestDuration) nt = 0.0
-            latestOnTime(nt)
+            if (nt >= durationSeconds) {
+                nt = 0.0
+                latestOnTime(nt)
+                latestOnLoop()
+            } else {
+                latestOnTime(nt)
+            }
         }
     }
 }

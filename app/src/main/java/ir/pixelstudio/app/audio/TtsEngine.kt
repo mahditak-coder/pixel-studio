@@ -36,8 +36,10 @@ data class TtsClip(val wav: WavAudio, val ranges: List<RangeSpan>)
  * Local only: uses the phone engine/voice. Device behaviour (engine availability, fa voice,
  * synthesizeToFile, onRangeStart frames) is NOT verified on a real phone.
  */
-class AndroidTtsEngine(context: Context) {
+class AndroidTtsEngine(context: Context) : NarrationSynth {
     private val appContext = context.applicationContext
+
+    override val engineId: String get() = NarrationEngines.SYSTEM_ENGINE_ID
     private var tts: TextToSpeech? = null
     private val waiters = ConcurrentHashMap<String, CancellableContinuation<Unit>>()
     private val rangeMap = ConcurrentHashMap<String, MutableList<RangeSpan>>()
@@ -142,7 +144,7 @@ class AndroidTtsEngine(context: Context) {
         }
     }
 
-    fun setSpeechRate(rate: Float) {
+    override fun setSpeechRate(rate: Float) {
         try {
             tts?.setSpeechRate(rate.coerceIn(0.5f, 2.0f))
         } catch (_: Exception) {
@@ -152,6 +154,7 @@ class AndroidTtsEngine(context: Context) {
     /**
      * Synthesizes [text] into a local WAV file with synthesizeToFile, waits for onDone,
      * reads the WAV PCM data and returns the real duration. Must be called on the main thread.
+     * Each call gets a 30 s timeout (long sentences at slow rate still finish).
      */
     suspend fun synthesizeToFile(text: String, outputFile: File): TtsClip {
         val t = tts ?: throw TtsException(TTS_ENGINE_MISSING_HELP)
@@ -163,7 +166,7 @@ class AndroidTtsEngine(context: Context) {
         if (outputFile.exists()) outputFile.delete()
         var spans: List<RangeSpan> = emptyList()
         try {
-            val completed = withTimeoutOrNull(20_000) {
+            val completed = withTimeoutOrNull(30_000) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     waiters[id] = cont
                     cont.invokeOnCancellation { waiters.remove(id) }
@@ -207,6 +210,8 @@ class AndroidTtsEngine(context: Context) {
         return TtsClip(wav, spans)
     }
 
+    override suspend fun synthesize(text: String, outputFile: File): TtsClip = synthesizeToFile(text, outputFile)
+
     /** Plays a short sample with the current language/voice/rate. */
     fun speak(text: String) {
         val t = tts ?: return
@@ -220,7 +225,7 @@ class AndroidTtsEngine(context: Context) {
         try { tts?.stop() } catch (_: Exception) {}
     }
 
-    fun shutdown() {
+    override fun shutdown() {
         val t = tts
         tts = null
         try { t?.stop() } catch (_: Exception) {}

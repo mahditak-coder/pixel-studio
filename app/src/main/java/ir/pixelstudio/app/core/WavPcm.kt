@@ -71,6 +71,59 @@ object WavPcm {
         return WavAudio(sampleRate, channels, samples)
     }
 
+    /**
+     * Converts normalized float samples in [-1, 1] to mono 16-bit PCM.
+     * Scaling matches sherpa-onnx's WAV writer: truncate sample * 32767 and clamp to [-32768, 32767].
+     */
+    fun pcm16(samples: FloatArray): ShortArray {
+        val out = ShortArray(samples.size)
+        for (i in samples.indices) {
+            val v = (samples[i] * 32767.0f).toInt().coerceIn(-32768, 32767)
+            out[i] = v.toShort()
+        }
+        return out
+    }
+
+    /** Encodes mono 16-bit PCM audio as a RIFF/WAVE file (44-byte header + data). */
+    fun encode(audio: WavAudio): ByteArray {
+        require(audio.channels == 1) { "Only mono WAV is supported." }
+        require(audio.sampleRate > 0) { "Sample rate must be positive." }
+        val dataSize = audio.samples.size * 2
+        val out = ByteArray(44 + dataSize)
+        fun ascii(off: Int, s: String) {
+            for (i in s.indices) out[off + i] = s[i].code.toByte()
+        }
+        fun intLe(off: Int, v: Int) {
+            out[off] = (v and 0xFF).toByte()
+            out[off + 1] = ((v ushr 8) and 0xFF).toByte()
+            out[off + 2] = ((v ushr 16) and 0xFF).toByte()
+            out[off + 3] = ((v ushr 24) and 0xFF).toByte()
+        }
+        fun shortLe(off: Int, v: Int) {
+            out[off] = (v and 0xFF).toByte()
+            out[off + 1] = ((v ushr 8) and 0xFF).toByte()
+        }
+        ascii(0, "RIFF")
+        intLe(4, 36 + dataSize)
+        ascii(8, "WAVE")
+        ascii(12, "fmt ")
+        intLe(16, 16)
+        shortLe(20, 1)
+        shortLe(22, 1)
+        intLe(24, audio.sampleRate)
+        intLe(28, audio.sampleRate * 2)
+        shortLe(32, 2)
+        shortLe(34, 16)
+        ascii(36, "data")
+        intLe(40, dataSize)
+        for (i in audio.samples.indices) {
+            val s = audio.samples[i].toInt()
+            out[44 + i * 2] = (s and 0xFF).toByte()
+            out[45 + i * 2] = ((s ushr 8) and 0xFF).toByte()
+        }
+        return out
+    }
+
     private fun ascii(b: ByteArray, off: Int, len: Int): String {
         val sb = StringBuilder(len)
         for (i in 0 until len) sb.append((b[off + i].toInt() and 0xFF).toChar())

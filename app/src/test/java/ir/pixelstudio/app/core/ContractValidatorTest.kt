@@ -242,6 +242,25 @@ class ContractValidatorTest {
     }
 
     @Test
+    fun durationMismatchWithProjectFails() {
+        val ok = ContractValidator.validate(VALID_HTML, expectedDurationSeconds = 30.0)
+        assertTrue(ok.message, ok.valid)
+        val bad = ContractValidator.validate(VALID_HTML, expectedDurationSeconds = 45.0)
+        assertFalse(bad.valid)
+        assertTrue(bad.message, bad.message.contains("مدت"))
+        // Small floating point differences are tolerated.
+        assertTrue(ContractValidator.validate(VALID_HTML, expectedDurationSeconds = 30.02).valid)
+    }
+
+    @Test
+    fun nonNumericDurationFails() {
+        val html = VALID_HTML.replace("window.__duration = 30;", "window.__duration = getDuration();")
+        val r = ContractValidator.validate(html)
+        assertFalse(r.valid)
+        assertTrue(r.message, r.message.contains("__duration"))
+    }
+
+    @Test
     fun narration_missingTextFieldFails() {
         val r = ContractValidator.validate(withNarration("[{ start: 0 }]"))
         assertFalse(r.valid)

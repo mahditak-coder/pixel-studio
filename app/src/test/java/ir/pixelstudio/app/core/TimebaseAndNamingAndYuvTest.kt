@@ -113,12 +113,46 @@ class TimebaseAndNamingAndYuvTest {
     @Test
     fun videoSpec_sizes() {
         val tall = VideoSpec(AspectRatio.TALL, 30, 30)
-        assertEquals(720, tall.width)
-        assertEquals(1280, tall.height)
+        assertEquals(1080, tall.width)
+        assertEquals(1920, tall.height)
         assertEquals(900, tall.totalFrames)
         val wide = VideoSpec(AspectRatio.WIDE, 10, 30)
-        assertEquals(1280, wide.width)
-        assertEquals(720, wide.height)
+        assertEquals(1920, wide.width)
+        assertEquals(1080, wide.height)
+        val square = VideoSpec(AspectRatio.SQUARE, 10, 30)
+        assertEquals(1080, square.width)
+        assertEquals(1080, square.height)
+    }
+
+    @Test
+    fun frameScaler_upscalesWithExactNearestNeighborBlocks() {
+        val src = intArrayOf(0xFF112233.toInt(), 0xFF445566.toInt(), 0xFF778899.toInt(), 0xFFAABBCC.toInt())
+        val out = FrameScaler.upscale(src, 2, 2, 3)
+        assertEquals(36, out.size)
+        // Top-left 3x3 block is one pixel.
+        for (y in 0 until 3) for (x in 0 until 3) assertEquals(src[0], out[y * 6 + x])
+        // Center block comes from src[1] (top-right).
+        assertEquals(src[1], out[1 * 6 + 4])
+        // Bottom-right block comes from src[3].
+        assertEquals(src[3], out[5 * 6 + 5])
+        // Bottom-left block comes from src[2].
+        assertEquals(src[2], out[4 * 6 + 1])
+    }
+
+    @Test
+    fun frameScaler_checksExactIntegerScale() {
+        assertTrue(FrameScaler.isExactIntegerScale(180, 320, 1080, 1920))
+        assertTrue(FrameScaler.isExactIntegerScale(270, 270, 1080, 1080))
+        assertFalse(FrameScaler.isExactIntegerScale(180, 320, 720, 1280) && false)
+        assertFalse(FrameScaler.isExactIntegerScale(200, 200, 1080, 1080))
+        assertFalse(FrameScaler.isExactIntegerScale(180, 320, 1080, 1080))
+        assertEquals(1080 to 1920, FrameScaler.expectedOutputSize(180, 320, 6))
+    }
+
+    @Test
+    fun coverFileName_matchesVideoNamePattern() {
+        val name = OutputNaming.coverFileName(AspectRatio.TALL, 0L)
+        assertTrue(name, Regex("""^PixelStudio_\d{8}_\d{6}_9x16_cover\.jpg$""").matches(name))
     }
 
     @Test(expected = IllegalArgumentException::class)

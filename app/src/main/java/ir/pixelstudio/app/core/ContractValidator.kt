@@ -8,6 +8,7 @@ data class ContractResult(val valid: Boolean, val errors: List<String>) {
 object ContractValidator {
 
     const val MAX_HTML_CHARS = 500_000
+    const val DURATION_TOLERANCE_SECONDS = 0.05
 
     private val canvasStageRegex = Regex("""<canvas\b[^>]*\bid\s*=\s*["']stage["']""", RegexOption.IGNORE_CASE)
     private val seekRegex = Regex("""window\.__seek\s*=""")
@@ -39,7 +40,7 @@ object ContractValidator {
     /** XML namespace URIs are identifiers, not network requests. */
     private val xmlNamespace = Regex("""https?://www\.w3\.org/[\w./#-]*""")
 
-    fun validate(html: String): ContractResult {
+    fun validate(html: String, expectedDurationSeconds: Double? = null): ContractResult {
         val errors = mutableListOf<String>()
         val code = html.trim()
         if (code.isEmpty()) {
@@ -62,6 +63,18 @@ object ContractValidator {
         }
         if (!durationRegex.containsMatchIn(code)) {
             errors += "قرارداد زمان رعایت نشده: window.__duration تعریف نشده است."
+        } else {
+            val duration = NarrationParser.extractDurationSeconds(code)
+            if (duration == null) {
+                errors += "مقدار window.__duration باید یک عدد ثابت باشد (مثلاً window.__duration = 30;)."
+            } else {
+                if (duration <= 0.0) {
+                    errors += "مقدار window.__duration باید بزرگ‌تر از صفر باشد."
+                }
+                if (expectedDurationSeconds != null && kotlin.math.abs(duration - expectedDurationSeconds) > DURATION_TOLERANCE_SECONDS) {
+                    errors += "مدت انیمیشن (${fmt(duration)} ثانیه) با مدت پروژه (${fmt(expectedDurationSeconds)} ثانیه) یکی نیست."
+                }
+            }
         }
         val scan = xmlNamespace.replace(code, "")
         for (f in forbidden) {

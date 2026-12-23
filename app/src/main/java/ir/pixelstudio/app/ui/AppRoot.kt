@@ -14,48 +14,72 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ir.pixelstudio.app.core.AspectRatio
+import ir.pixelstudio.app.core.ConversationStep
+import ir.pixelstudio.app.core.GenerationManager
 import ir.pixelstudio.app.core.LlmClient
 import ir.pixelstudio.app.core.OutputNaming
 import ir.pixelstudio.app.core.Project
 import ir.pixelstudio.app.core.ProjectOps
-import ir.pixelstudio.app.core.ProjectStore
+import ir.pixelstudio.app.core.ProjectRepository
+import ir.pixelstudio.app.core.ProjectTransfer
 import ir.pixelstudio.app.core.Provider
 import ir.pixelstudio.app.render.ExportManager
+import ir.pixelstudio.app.render.ExportState
 import ir.pixelstudio.app.security.SecretStore
 import ir.pixelstudio.app.security.SettingsStore
 import java.util.UUID
 
 sealed interface Screen {
     data object Home : Screen
-    data class Editor(val projectId: String, val autoGenerate: Boolean) : Screen
+    data class Editor(val projectId: String, val autoStartScript: Boolean) : Screen
     data object Settings : Screen
 }
 
 @Composable
 fun AppRoot(
-    projectStore: ProjectStore,
+    repository: ProjectRepository,
     secretStore: SecretStore,
     settingsStore: SettingsStore,
     llmClient: LlmClient,
     exportManager: ExportManager,
+    generationManager: GenerationManager,
 ) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
-    var projects by remember { mutableStateOf(projectStore.list()) }
+    val projects by repository.projects.collectAsState()
+    val exportState by exportManager.state.collectAsState()
 
-    fun refresh() {
-        projects = projectStore.list()
-    }
-
-    fun save(project: Project): Project {
-        val saved = projectStore.save(project)
-        refresh()
-        return saved
+    // Record the exported file on the project even when the user left the editor meanwhile.
+    LaunchedEffect(Unit) {
+        exportManager.state.collect { st ->
+            if (st is ExportState.Done && st.projectId.isNotBlank()) {
+                val p = repository.get(st.projectId)
+                if (p != null && (
+                        p.lastExportName != st.fileName ||
+                            p.lastExportUri != st.uri.toString() ||
+                            p.conversationStep != ConversationStep.DONE.id
+                            )
+                ) {
+                    repository.save(
+                        ProjectOps.recordExport(
+                            project = p,
+                            fileName = st.fileName,
+                            now = System.currentTimeMillis(),
+                            uri = st.uri.toString(),
+                            displayPath = st.displayPath,
+                            conversationStep = ConversationStep.DONE.id,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     when (val s = screen) {
@@ -65,6 +89,8 @@ fun AppRoot(
         ) { padding ->
             HomeScreen(
                 projects = projects,
+                exportState = exportState,
+                activeExportProjectId = exportManager.activeProject(),
                 modifier = Modifier.padding(padding),
                 onCreateProject = { topic, aspect, duration ->
                     val now = System.currentTimeMillis()
@@ -81,51 +107,49 @@ fun AppRoot(
                         createdAt = now,
                         updatedAt = now,
                     )
-                    save(created)
+                    repository.save(created)
                     screen = Screen.Editor(created.id, true)
                 },
                 onOpenProject = { screen = Screen.Editor(it.id, false) },
                 onRenameProject = { p, title ->
-                    save(ProjectOps.rename(p, title, System.currentTimeMillis()))
+                    repository.save(ProjectOps.rename(p, title, System.currentTimeMillis()))
                 },
                 onDuplicateProject = { p ->
-                    save(ProjectOps.duplicate(p, UUID.randomUUID().toString(), System.currentTimeMillis()))
+                    repository.save(ProjectOps.duplicate(p, UUID.randomUUID().toString(), System.currentTimeMillis()))
                 },
-                onDeleteProject = { p ->
-                    projectStore.delete(p.id)
-                    refresh()
+                onDeleteProject = { p -> repository.delete(p.id) },
+                onExportProjects = { ProjectTransfer.exportJson(repository.projects.value, System.currentTimeMillis()) },
+                onImportProjects = { raw ->
+                    val result = ProjectTransfer.importJson(
+                        raw = raw,
+                        existingIds = repository.projects.value.map { it.id }.toSet(),
+                        now = System.currentTimeMillis(),
+                    )
+                    result.projects.forEach { repository.save(it) }
+                    result.message
                 },
             )
         }
 
         is Screen.Editor -> {
-            val initial = remember(s.projectId) { projectStore.get(s.projectId) }
-            if (initial == null) {
-                // Project was deleted; go back safely.
+            val project = projects.firstOrNull { it.id == s.projectId }
+            if (project == null) {
                 LaunchedEffect(Unit) { screen = Screen.Home }
             } else {
                 BackHandler {
-                    if (exportManager.isActive()) exportManager.cancel()
-                    refresh()
                     screen = Screen.Home
                 }
                 EditorScreen(
-                    initialProject = initial,
-                    autoGenerate = s.autoGenerate,
+                    project = project,
+                    autoStartScript = s.autoStartScript,
                     secretStore = secretStore,
                     settingsStore = settingsStore,
                     llmClient = llmClient,
                     exportManager = exportManager,
-                    onSave = { save(it) },
-                    onOpenSettings = {
-                        refresh()
-                        screen = Screen.Settings
-                    },
-                    onBack = {
-                        if (exportManager.isActive()) exportManager.cancel()
-                        refresh()
-                        screen = Screen.Home
-                    },
+                    generationManager = generationManager,
+                    onSave = { repository.save(it) },
+                    onOpenSettings = { screen = Screen.Settings },
+                    onBack = { screen = Screen.Home },
                 )
             }
         }

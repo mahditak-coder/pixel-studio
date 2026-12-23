@@ -3,7 +3,7 @@ package ir.pixelstudio.app.core
 /** Character range reported by the TTS engine (UtteranceProgressListener.onRangeStart) and its frame offset. */
 data class RangeSpan(val startChar: Int, val endChar: Int, val frame: Int)
 
-/** Word timing inside one sentence, in milliseconds from the sentence start. */
+/** Word timing inside one sentence, in milliseconds from the sentence audio start. */
 data class WordTiming(val text: String, val startMs: Int, val endMs: Int)
 
 /** Subtitle/audio timing for one sentence, in milliseconds from the video start. */
@@ -15,7 +15,7 @@ data class CueTiming(
     val text: String,
     val words: List<WordTiming>,
 ) {
-    /** Length of audio that can be placed in the video (trimmed at the video end). */
+    /** Length of audio that fits in the video (always the full clip because scheduling forbids cut-off). */
     fun audioPlayableMs(totalDurationMs: Int): Int {
         val remaining = totalDurationMs - audioStartMs
         if (remaining <= 0) return 0
@@ -23,27 +23,36 @@ data class CueTiming(
     }
 }
 
+sealed interface ScheduleResult {
+    data class Ok(val timings: List<CueTiming>, val adjusted: Boolean) : ScheduleResult
+    data class DoesNotFit(
+        val neededMs: Int,
+        val totalMs: Int,
+        val failedCueIndex: Int,
+        val message: String,
+    ) : ScheduleResult
+}
+
 /**
- * Timing rules for narration, subtitles and burn-in overlay (explicit):
+ * Places narration clips on the video timeline without overlap and without cutting any clip.
  *
- * 1. Every sentence starts at its own cue.start. A sentence is never moved earlier or later.
- * 2. The real WAV duration (from synthesizeToFile) sets how long the sentence and its subtitle last.
- * 3. If the real audio is longer than the gap to the next sentence, the subtitle keeps its own start
- *    and ends at start + real audio. A light overlap with the next sentence is allowed.
- * 4. Nothing goes past the end of the video: end = min(start + real audio, video duration).
- *    The audio mixer also trims the sentence audio at the video end (see [CueTiming.audioPlayableMs]
- *    and [PcmMixer.mix]).
- * 5. Sentences that start at or after the video end are dropped. Empty sentences are dropped.
- * 6. If the real duration is missing or zero (e.g. preview before TTS runs, or TTS failed),
- *    a character-based estimate is used instead and marked as such by the caller.
+ * Rules:
+ * 1. A sentence never starts before its own cue start, but may be pushed later to avoid overlap.
+ * 2. The real WAV duration sets the end: end = start + audio duration.
+ * 3. Between two sentences there is a small gap ([MIN_GAP_MS]) when the clip is pushed.
+ * 4. Nothing is trimmed or dropped silently. If the last clip does not fit before the video end,
+ *    scheduling fails with [ScheduleResult.DoesNotFit] so the caller can ask for shorter text,
+ *    a faster voice, or a longer video.
+ * 5. Empty cues are skipped. Missing real durations fall back to a character-based estimate.
  */
 object NarrationTiming {
     /** Rough Persian speaking speed used only for preview / fallback estimates. */
     const val CHARS_PER_SECOND = 15.0
     const val MIN_ESTIMATE_MS = 600
+    const val MIN_GAP_MS = 120
 
     fun estimateDurationMs(text: String, speechRate: Float): Int {
-        val chars = text.trim().length
+        val chars = PersianText.normalizeForSpeech(text).length
         if (chars == 0) return 0
         val rate = speechRate.toDouble().coerceIn(0.5, 2.5)
         val ms = (chars / CHARS_PER_SECOND) * 1000.0 / rate
@@ -102,24 +111,60 @@ object NarrationTiming {
         return out
     }
 
-    fun build(
+    /**
+     * Approximate timings for preview and silent fallback only. Never used for real audio.
+     * Clips are laid out back to back without overlap; the last one is clamped to the video end
+     * (display only). Export uses [schedule] with real WAV durations and fails if they do not fit.
+     */
+    fun estimateTimings(cues: List<NarrationCue>, totalDurationSeconds: Int, speechRate: Float): List<CueTiming> {
+        val totalMs = totalDurationSeconds * 1000
+        val out = ArrayList<CueTiming>()
+        var previousEnd = -MIN_GAP_MS
+        for ((i, cue) in cues.withIndex()) {
+            val text = cue.text.trim()
+            if (text.isEmpty()) continue
+            val dur = estimateDurationMs(text, speechRate)
+            val cueStart = Math.round(cue.start * 1000.0).toInt().coerceAtLeast(0)
+            val start = maxOf(cueStart, if (out.isEmpty()) 0 else previousEnd + MIN_GAP_MS)
+            if (start >= totalMs) break
+            val end = minOf(start + dur, totalMs)
+            val words = splitWordsProportional(text, dur).map {
+                WordTiming(it.text, it.startMs, it.endMs.coerceAtMost(end - start))
+            }
+            out += CueTiming(start, end, start, dur, text, words)
+            previousEnd = end
+        }
+        return out
+    }
+
+    fun schedule(
         cues: List<NarrationCue>,
         audioDurationsMs: List<Int>,
         totalDurationSeconds: Int,
         wordTimings: List<List<WordTiming>?> = emptyList(),
-    ): List<CueTiming> {
+        gapMs: Int = MIN_GAP_MS,
+    ): ScheduleResult {
         val totalMs = (totalDurationSeconds.coerceAtLeast(0)) * 1000
-        if (totalMs <= 0) return emptyList()
+        if (totalMs <= 0) return ScheduleResult.Ok(emptyList(), false)
         val out = ArrayList<CueTiming>()
+        var previousEnd = -gapMs
+        var adjusted = false
+        var index = 0
         for ((i, cue) in cues.withIndex()) {
             val text = cue.text.trim()
             if (text.isEmpty()) continue
-            val startMs = Math.round(cue.start * 1000.0).toInt()
-            if (startMs < 0 || startMs >= totalMs) continue
+            val cueStart = Math.round(cue.start * 1000.0).toInt().coerceAtLeast(0)
             val rawDuration = audioDurationsMs.getOrNull(i) ?: 0
             val audioDuration = if (rawDuration > 0) rawDuration else estimateDurationMs(text, 1.0f)
-            // Rule 4: never run past the video end.
-            val endMs = minOf(startMs + audioDuration, totalMs)
+            val earliest = if (out.isEmpty()) 0 else previousEnd + gapMs
+            val startMs = maxOf(cueStart, earliest)
+            if (startMs != cueStart) adjusted = true
+            val endMs = startMs + audioDuration
+            if (endMs > totalMs) {
+                val message = "روایت جمله ${index + 1} تا ثانیه ${"%.1f".format(java.util.Locale.US, endMs / 1000.0)} ادامه دارد " +
+                    "ولی ویدیو ${totalDurationSeconds} ثانیه است. متن را کوتاه‌تر کنید، سرعت صدا را بیشتر کنید یا مدت ویدیو را افزایش دهید."
+                return ScheduleResult.DoesNotFit(endMs, totalMs, i, message)
+            }
             val words = wordTimings.getOrNull(i)?.takeIf { it.isNotEmpty() }
                 ?: splitWordsProportional(text, audioDuration)
             out += CueTiming(
@@ -130,7 +175,9 @@ object NarrationTiming {
                 text = text,
                 words = words,
             )
+            previousEnd = endMs
+            index++
         }
-        return out
+        return ScheduleResult.Ok(out, adjusted)
     }
 }
