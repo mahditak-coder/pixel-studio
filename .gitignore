@@ -6,3 +6,5 @@ local.properties
 .idea/
 app/build/
 keystore/
+
+dist/
