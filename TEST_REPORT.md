@@ -1,91 +1,88 @@
-# TEST_REPORT — Pixel Studio 1.0.2
+# TEST_REPORT — Pixel Studio 2.1.0
 
-تاریخ: 2026-12-22 (محیط لینوکس، بدون دستگاه اندروید و بدون کلید API واقعی).
+تاریخ: 2026-12-23 (محیط لینوکس، بدون دستگاه اندروید یا شبیه‌ساز و بدون کلید API واقعی).
+شاخه: `feature/pixel-studio-2.1.0-no-tts-motion-graphics` (پایه: برچسب `v2.0.1`، کامیت `5414eb4a55a335c5b7c7e79db0b172e91dbc0968`).
 
 ## محیط
 
-ابزارها در `$HOME` نصب شده‌اند:
-- JDK 17 (Eclipse Temurin) در `$HOME/toolchain/jdk`
-- Gradle 8.9 در `$HOME/toolchain/gradle`
-- Android SDK cmdline-tools، `platforms;android-35`، `build-tools;35.0.0`، `platform-tools` در `$HOME/Android/Sdk`
-- Node.js v24.22.1 (برای تست اسکریپت زیرنویس تزریقی)
+- JDK 17 (Eclipse Temurin)
+- Gradle 8.9
+- Android SDK: `platforms;android-35`، `build-tools;35.0.0`، `platform-tools`
+- Node.js v24.22.1
 
-## تست‌های JVM
+## ۱. تست‌های جاوااسکریپت (اسکریپت‌های تزریقی)
+
+| فرمان | کد خروج | نتیجه | خلاصه خروجی |
+|---|---|---|---|
+| `node tools/test_pixel_engine.mjs` | `0` | PASS | ۴۳ خط `PASS`، خط آخر: `ALL PIXEL ENGINE CHECKS PASSED` |
+| `node tools/test_subtitle_overlay.mjs` | `0` | PASS | ۵۲ خط `PASS`، خط آخر: `ALL OVERLAY CHECKS PASSED` |
+| `node tools/test_motion_engine.mjs` | `0` | PASS | ۷۲ خط `PASS`، خط آخر: `ALL MOTION ENGINE CHECKS PASSED` |
+
+`tools/test_motion_engine.mjs` تازه در ۲.۱.۰ اضافه شده و API موتور موشن‌گرافیک (`window.PS`) را بررسی می‌کند: `PS.init`، پالت‌ها (`ember`, `ocean`, `forest`, `violet`, `sunset`, `mono`)، پس‌زمینه‌ها (`gradient`, `dark`, `orbs`, `grid`, `dots`, `waves`, `aurora`, `solid`)، ابتدایی‌ها، نمودارها، دوربین، ذرات، انتقال، لایه‌ها، `PS.API_SUMMARY` و `PS.TEMPLATE`.
+
+## ۲. تست‌های JVM
 
 فرمان:
 
 ```bash
-cd pixel-studio
-export JAVA_HOME=$HOME/toolchain/jdk
-export ANDROID_HOME=$HOME/Android/Sdk
-$HOME/toolchain/gradle/gradle-8.9/bin/gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+source /tmp/e19_env.sh && ./gradlew testDebugUnitTest assembleDebug assembleRelease > /tmp/e19_rel.log 2>&1
 ```
 
-نتیجه نهایی: **BUILD SUCCESSFUL** و **۱۰۹ تست، ۰ خطا، ۰ رد شده** (`app/build/test-results/testDebugUnitTest/*.xml`).
+کد خروج: `0`. انتهای خروجی:
+
+```
+BUILD SUCCESSFUL in 33s
+88 actionable tasks: 27 executed, 61 up-to-date
+```
+
+نتیجه نهایی (`app/build/test-results/testDebugUnitTest/TEST-*.xml`): **۲۰۷ تست، ۰ شکست، ۰ خطا، ۰ رد شده**.
 
 | کلاس تست | تعداد | نتیجه | چه چیزی را پوشش می‌دهد |
 |---|---|---|---|
-| `PromptBuilderTest` | 5 | PASS | رزولوشن منطقی هر نسبت، قرارداد زمان + قرارداد روایت در پرامپت، پرامپت کاربر/تعمیر، اندازه خروجی |
-| `ContractValidatorTest` | 27 | PASS | HTML معتبر، نبود canvas/seek/duration، خروجی خالی، URL شبکه‌ای، `Math.random`، `Date.now`، `performance.now`، `fetch`، namespace مجاز، استخراج HTML، اعتبار نمونه `samples/sample-volcano.html`، و اعتبارسنجی کامل `__narration` |
-| `LlmClientTest` (MockWebServer) | 12 | PASS | Gemini success و هدر `x-goog-api-key`، OpenAI-compatible و هدر Authorization، هدرهای OpenRouter، خطای ۴۲۹/۴۰۱/۵۰۳، خطای شبکه، کلید خالی، تست اتصال، پاسخ خالی، چند part |
-| `ProjectOpsTest` (جدید) | 13 | PASS | **تاریخچه کد**: افزودن نسخه قبلی در `setHtml`، عدم افزودن برای کد یکسان، آرشیو‌نشدن کد خالی، سقف ۱۰ نسخه با جدیدترین اول؛ **برگشت**: جابه‌جایی کد فعلی با نسخه انتخابی، ایندکس نامعتبر، برگشت دوباره به نسخه بعدی؛ **تغییر نام**: trim و رد خالی و سقف ۶۰ کاراکتر؛ **کپی پروژه**: شناسه نو، «(کپی)» در نام، تاریخچه/خروجی پاک؛ **چیپ‌ها**: نگاشت دو چیپ روایت/زیرنویس به سه حالت؛ **ثبت خروجی**: نام/زمان/`hasExport`؛ **جست‌وجو**: نام و موضوع، خالی، ناموجود، لاتین بی‌توجه به بزرگی/کوچکی؛ اعتبار فهرست موضوع‌های پیشنهادی |
-| `ProjectStoreTest` | 6 | PASS | ذخیره و بازیابی بین نمونه‌های جدید، به‌روزرسانی بدون تکرار، حذف، ۲۵۰ پروژه، ذخیره تنظیمات روایت/صدا/سرعت، فایل خراب بدون کرش |
-| `TimebaseAndNamingAndYuvTest` | 13 | PASS | تعداد فریم، PTS، زمان seek، درصد پیشرفت، نام فایل، عنوان، تبدیل YUV، اندازه‌ها، VideoSpec |
-| `NarrationTimingAndSrtTest` | 16 | PASS | تقسیم نسبی کلمات، `onRangeStart`، مدت واقعی WAV، هم‌پوشانی سبک، برش در پایان ویدیو، حذف جمله‌های نامعتبر، تخمین، قالب و ساخت SRT، نام فایل `.srt` |
-| `WavAndPcmMixerTest` | 11 | PASS | خواندن WAV PCM 16-bit، استریو به مونو، رد داده نامعتبر، Resample، چیدن PCM همگام، برش، جمع/Clamp، خروجی little-endian |
-| `SubtitleOverlayTest` | 6 | PASS | cueها، اتصال به `__seek`، سبک پیکسلی/RTL/دو خط، فیلتر cue خالی، Escaping امن، مارکرهای قالب |
+| `AudioPipelineTest` | 15 | PASS | اندازه‌گیری بلندی صدا و `Loudness.normalize` تا هدف `−14 LUFS`؛ قطعی بودن و سطح `MusicSfx.renderMusic` در دو سبک؛ مدت‌های `MusicSfx.renderSfx` برای `start`/`scene`/`end`؛ `AudioMixdown.build` (خالی وقتی هر دو خاموش، طول درست، موسیقی تنها، افکت تنها، افزودن افکت مرز صحنه‌ها بدون تغییر طول، تفاوت سبک پیکسل‌آرت و موشن‌گرافیک)؛ پیش‌فرض‌های تنظیمات موسیقی |
+| `ContractValidatorTest` | 22 | PASS | HTML معتبر پیکسلی و موشن‌گرافیک، نبود canvas/seek/duration، خروجی خالی، HTML ناقص، URL خارجی، `Math.random`، `Date.now`/`performance.now`، `fetch`، namespace XML، استخراج HTML، نمونه `samples/sample-volcano.html`، عدم تطابق مدت با پروژه و مرز رواداری، مدت غیرعددی، HTML خیلی بزرگ، رد HTML پیکسلی در سبک موشن‌گرافیک و برعکس، قبول `window.PX`/`window.PS` |
+| `ConversationFlowTest` | 10 | PASS | ۷ برچسب گام، رفت‌وبازگشت شناسه گام‌ها و پیش‌فرض، نبود گام گفتار، زمان فریم‌ها، زمان‌بندی از سناریو و مدت، عبور از تمام گام‌ها، برگشت از `done` بدون خروجی، توقف در بازبینی انیمیشن تأییدنشده، مقایسه ترتیب گام‌ها، همگام ماندن سناریو و زمان‌بندی |
+| `LlmClientTest` (MockWebServer) | 23 | PASS | نبود دمای ثابت و ارسال دمای صریح؛ جریان Gemini (SSE) و OpenAI؛ `max_completion_tokens` با تلاش دوباره `max_tokens`؛ تلاش دوباره با سقف خروجی بیشتر برای خروجی بریده؛ تعمیر کد نامعتبر با `repairPrompt`؛ نگه داشتن کد بعد از سه دور تعمیر؛ تشخیص مدت اشتباه؛ `finish_reason`؛ فهرست مدل‌ها؛ ساخت و بازسازی بخش سناریو؛ پیام‌های ۴۲۹/۴۰۱/شبکه/کلید خالی؛ تست اتصال؛ پاسخ خالی؛ پارس SSE؛ حذف ارائه‌دهنده GitHub Models؛ چند part و `finishReason` |
+| `PersianTextTest` | 7 | PASS | تبدیل ارقام، نرمال‌سازی حروف و حذف اعراب و علامت‌های دوجهته، حفظ نیم‌فاصله، عدد به حروف، توکن‌بندی زیرنویس بدون شکستن کلمه یا نیم‌فاصله، تشخیص نسبت حروف فارسی |
+| `PipelineCoreTest` | 18 | PASS | پارس و اعتبارسنجی سناریو (JSON، نیمه‌کاره، پرچم‌ها، نگاشت `narration` قدیمی به `subtitle`، ادعاهای نامشخص، encode/decode)، ساخت متادیتا، تزریق موتور پیکسلی/موشن‌گرافیک و ساعت در `PagePreparer`، خطاهای `__seek`، سلامت فریم (فریم خالی و ویدیوی ثابت)، مخزن و انتقال پروژه‌ها (شناسه تکراری، فرمت اشتباه، نگهداری سناریو و زمان‌بندی) |
+| `ProjectOpsTest` | 21 | PASS | تاریخچه کد و ادغام ویرایش‌های پشت‌سرهم، برگشت/جلو رفتن، تغییر نام، کپی پروژه با پاک شدن تاریخچه و گام، جریان سبک → سناریو → زمان‌بندی → انیمیشن → تأیید → پیش‌نمایش نهایی، ویرایش زیرنویس صحنه، تغییر مدت با محدودسازی، عملیات زیرنویس و موسیقی (حجم محدود)، ثبت خروجی و URI، فیلتر جست‌وجو، پیشنهاد موضوع‌ها |
+| `ProjectStoreTest` | 8 | PASS | ذخیره/بازخوانی، به‌روزرسانی بدون تکرار، حذف، بدون سقف تعداد پروژه، ذخیره تنظیمات زیرنویس و موسیقی برای هر پروژه، مهاجرت تنظیمات قدیمی گفتار به پیش‌فرض‌های زیرنویس و موسیقی، مهاجرت `narrationMode` و `narration` سناریو، فایل خراب بدون کرش و با پشتیبان |
+| `PromptBuilderTest` | 16 | PASS | رزولوشن منطقی هر نسبت و مقیاس عدد صحیح، قرارداد زمان و موتور در پرامپت، عدم وجود قرارداد گفتار و دستور صدا، تفاوت سبک پیکسلی و موشن‌گرافیک، پرامپت کاربر با و بدون زمان‌بندی، پرامپت سناریو و بازسازی صحنه، پرامپت تعمیر، پرامپت تست اتصال، اندازه‌های خروجی ۱۰۸۰p |
+| `SubtitleOverlayTest` | 18 | PASS | ساخت JS از cueها و کلمات، سریال‌سازی گزینه‌های هایلایت و سبک، زمان مطلق کلمات، نبود `letter-spacing`، قالب‌های RTL، ناحیه امن برای هر نسبت، CSS متمایز هر سبک، نبود ارجاع به فونت قدیمی یا پیکسلی، نگاشت `pixel` → `bar` و پیش‌فرض‌ها، محدودسازی شفافیت، تزریق فونت وزیرمتن به صورت رشته JS، فیلتر cue/کلمه خالی یا صفر، Escaping امن، مارکرهای قالب برای تست Node |
+| `SubtitleTimingAndSrtTest` | 26 | PASS | تقسیم مساوی مدت و کسر باقی‌مانده، مدت‌های صریح به‌عنوان وزن، `startSeconds`/`endSeconds` صریح، ترکیب صریح و ضمنی، حداقل مدت صحنه (`400ms`)، ورودی خالی، زمان کلمات داخل صحنه، `toCues`، پارس و اعتبارسنجی طرح (شامل کلید `narration` قدیمی و JSON نیمه‌کاره)، `extractJson`، رفت‌وبازگشت encode/decode، متادیتا، قالب و نام فایل SRT، افزودن علامت RTL، شکستن خطوط چندخطی و شماره‌گذاری دوباره، `SrtBuilder.buildFromScenes` |
+| `TimebaseAndNamingAndYuvTest` | 16 | PASS | تعداد فریم، PTS، زمان seek و محدودسازی، درصد پیشرفت، نام فایل و پسوند بدون تداخل، ساخت عنوان، تبدیل YUV، اندازه‌های خروجی، تبدیل با نزدیک‌ترین همسایه دقیق، نام کاور، رد مدت نامعتبر |
+| `VideoStyleAndEngineTest` | 7 | PASS | نگاشت `VideoStyle` و پیش‌فرض، قالب موتور موشن‌گرافیک (`window.PS`، مارکرها)، قالب موتور پیکسلی (`window.PX`، مارکرها)، محتوای `PS.API_SUMMARY`، انتخاب موتور و مقیاس صحنه برای هر سبک، آماده‌سازی HTML بدون تکرار موتور مالک صفحه |
 
-تست‌هایی که اجرا **نشدند**:
-- تست روی دستگاه/امولاتور و تست Compose UI اجرا نشد؛ دستگاه اندروید در دسترس نبود.
-- هیچ تستی با API واقعی اجرا نشد؛ فقط MockWebServer.
-- کدک H.264، کدک AAC، `Mp4Muxer`، MediaStore، WebView rendering، `TextToSpeech`، Intentهای اشتراک/باز کردن و `EncryptedSharedPreferences` تست JVM ندارند و روی دستگاه نیاز به بررسی دارند (در `HANDOFF.md`).
+## ۳. ساخت APK و اندازه
 
-## تست Node اسکریپت زیرنویس تزریقی
+این APKها با `assembleDebug assembleRelease` در همان اجرای بالا ساخته شدند (کد خروج `0`).
+نسخه: `versionName = "2.1.0"`، `versionCode = 5`، شناسه بسته `ir.pixelstudio.app`، `minSdk 29`، `targetSdk 35`، `compileSdk 35`.
 
-فرمان:
+| خروجی | مسیر | اندازه (بایت) | SHA-256 |
+|---|---|---|---|
+| دیباگ ۲.۱.۰ | `dist/PixelStudio-v2.1.0-debug.apk` | `27,916,472` | `b81ab222c546a5057d64696b034e3e47ce8f5d3dea8ddc9196d45a3958091c61` |
+| ریلیز ۲.۱.۰ | `dist/PixelStudio-v2.1.0-release.apk` | `22,698,280` | `537d2cbba2a72e9ac11074fbb80da804bff28a8e9431c6deee2b515a0a1cb55d` |
+| دیباگ ۲.۰.۱ (مبنا) | — | `239,446,636` | — |
+| ریلیز ۲.۰.۱ (مبنا) | — | `234,217,665` | — |
 
-```bash
-cd pixel-studio
-node tools/test_subtitle_overlay.mjs
-```
+کاهش حجم نسبت به `v2.0.1`:
+- دیباگ: `211,530,164` بایت کمتر، **۸۸٫۳٪ کاهش**
+- ریلیز: `211,519,385` بایت کمتر، **۹۰٫۳٪ کاهش**
 
-نتیجه: **ALL OVERLAY CHECKS PASSED** (۲۶ بررسی PASS، exit code 0). اسکریپت از `Subtitles.kt` استخراج و با DOM/window ساختگی در Node اجرا شد.
+APK ریلیز در این محیط با کلید دیباگ امضا شده است، چون فایل keystore محصول در مخزن یا این محیط نیست.
+APKها در GitHub Release با برچسب `v2.1.0` بارگذاری شده‌اند و در `dist/` کپی دارند؛ در تاریخچه گیت کامیت نشده‌اند.
 
-## ساخت APK
+هشدارهای کامپایل (خطا نیستند): `Json` اضافه در `ProjectStore.kt:74` و `Script.kt:269/273`، و `databaseEnabled` منسوخ در `EditorScreen.kt:1544`.
 
-- `assembleDebug`: موفق
-- `assembleRelease`: موفق (با `lint.checkReleaseBuilds = false` چون اجرای lint در این VM حافظه‌کم آورد و بیلد را قطع کرد)
+## ۴. بررسی‌های انجام‌نشده (NOT TESTED / BLOCKED)
 
-| فایل | اندازه (بایت) | SHA-256 |
-|---|---|---|
-| `dist/PixelStudio-v1.0.2-debug.apk` | 27,192,887 | `3bae0044e45d29f11c1024381bf11d11b54b70766395349177a523b7e87ebaa5` |
-| `dist/PixelStudio-v1.0.2-release-debugsigned.apk` | 22,081,041 | `6e365f6ff344cc9d1508fe1d26cbd5ea74a2773fa28aa728a11fad1dff5bedf5` |
+دستگاه اندروید واقعی یا شبیه‌ساز در این محیط وجود ندارد و هیچ کلید API واقعی در دسترس نیست. موارد زیر اجرا **نشدند**:
+- نصب و اجرای APK روی گوشی (`adb install`)، باز شدن اپ و رابط فارسی RTL.
+- رندر WebView و موتور پیکسلی/موشن‌گرافیک روی WebView واقعی، شکل‌دهی متن فارسی با فونت وزیرمتن و نمایش زیرنویس سوخته.
+- کدگذاری ویدئو/صدا با MediaCodec و MediaMuxer، ادغام AAC، ذخیره MP4 و SRT با MediaStore.
+- پخش موسیقی و افکت صوتی با AudioTrack (از جمله افکت‌های `start`/`scene`/`end`).
+- اشتراک‌گذاری ویدیو، باز کردن ویدیو و پوشه خروجی.
+- فراخوانی واقعی LLM (فقط با `MockWebServer` آزمایش شده).
+- مهاجرت واقعی پروژه‌های ذخیره‌شده روی گوشی (منطق مهاجرت با تست JVM بررسی شده).
 
-فایل‌های نسخه‌های ۱.۰.۱ و ۱.۰.۰ در `dist/` دست‌نخورده باقی مانده‌اند.
-
-apksigner (`build-tools/35.0.0/apksigner verify --verbose --print-certs`):
-- debug: `Verifies`، v2 = true؛ certificate DN: `C=US, O=Android, CN=Android Debug`؛ SHA-256 گواهی: `10131d0f19be7c514c067d7fca8c9f7117fdcd73f94fbce358338a962b516366`؛ SHA-256 کلید عمومی: `6f0a7ad644cec3be81fd286b51428bdcd840348d72853ea3554a983b1a0b8026`
-- release-debugsigned: `Verifies`، v2 = true؛ certificate DN: `CN=Pixel Studio Debug, O=PixelStudio, C=IR`؛ SHA-256 گواهی: `ecee22deceb918ef0c30767af741007603b90d99f8912b3b2ae02f5cc094f9b6`؛ SHA-256 کلید عمومی: `fa0b9c38cb7e7354701c31951581baef2f428ccefda2eceb45c3c90bc4f3bb97`
-
-aapt2 (`aapt2 dump badging`) برای هر دو:
-- `package: name='ir.pixelstudio.app' versionCode='3' versionName='1.0.2' compileSdkVersion='35'`
-- `minSdkVersion:'29'`, `targetSdkVersion:'35'`
-- `uses-permission: name='android.permission.INTERNET'`
-- `uses-permission: name='ir.pixelstudio.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'` (مجوز داخلی خودکار کتابخانه‌ها؛ مجوز جدیدی اضافه نشده)
-- `application-label:'Pixel Studio'`
-
-## نمونه MP4 دسکتاپ
-
-- `samples/sample-volcano.mp4` (۶۷,۹۳۷ بایت، SHA-256 `d973780bb5cf8566a6f885663f1daf271d0562ea0091c9219ee23bf25d0582fb`) از نسخه قبل بدون تغییر؛ بی‌صدا و خروجی خود اپ نیست.
-- `samples/sample-volcano.html` با `window.__narration` و توسط تست JVM اعتبارسنجی می‌شود.
-
-## تأییدنشده‌ها
-
-- کل رابط جدید روی گوشی: NavBar، صفحه خانه و کارت‌ها، ورودی پایین و شیت‌ها، منوی سه‌نقطه، دیالوگ‌ها، جست‌وجو، صفحه پروژه، سگمنت، چیپ‌ها، شیت صدا، شیت تاریخچه، دکمه اصلی چندحالته، RTL و لمس ۴۸dp، دارک/لایت.
-- رندر واقعی فریم‌ها از WebView با `View.draw(Canvas)` و زیرنویس سوخته در فریم‌های ضبط‌شده.
-- `TextToSpeech`، صدای `fa-IR`، `synthesizeToFile`، `onRangeStart`، `setSpeechRate`، پخش نمونه.
-- `MediaCodec` (ویدیو و AAC)، `Mp4Muxer.merge`، هم‌زمانی صدا و تصویر، fallback بی‌صدا.
-- MediaStore برای MP4 و SRT؛ Intentهای اشتراک‌گذاری، باز کردن ویدیو و باز کردن پوشه `Movies/PixelStudio`.
-- ذخیره خودکار ویرایش کد و تنظیمات، بازیابی پس از force stop، ذخیره کلید با Keystore.
-- تست واقعی اتصال به ارائه‌دهنده‌ها و کیفیت کد و روایت تولیدی مدل‌ها.
-- پروژه قبلی AI Video Studio در این پوشه نبود؛ فایل‌های آن خوانده یا تغییر داده نشد. هیچ push به GitHub انجام نشد.
+فهرست گام‌به‌گام این بررسی‌ها در `HANDOFF.md` آمده است.
