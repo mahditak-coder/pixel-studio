@@ -64,13 +64,22 @@ object ProjectOps {
         return project.copy(title = clean, updatedAt = now)
     }
 
-    /** Copies a project without its export record or old history (the copy starts clean). */
+    /** Copies a project without its export record, conversation media or old history (the copy starts clean). */
     fun duplicate(project: Project, newId: String, now: Long): Project = project.copy(
         id = newId,
         title = ((project.title.trim().ifBlank { "پروژه" }) + " (کپی)").take(60),
         htmlHistory = emptyList(),
         lastExportName = "",
         lastExportAt = 0L,
+        lastExportUri = "",
+        lastExportDisplayPath = "",
+        conversationStep = ConversationStep.SCENARIO.id,
+        scenarioApproved = false,
+        sampleApproved = false,
+        framesApproved = false,
+        sampleAudioPath = "",
+        fullAudioPath = "",
+        framePaths = emptyList(),
         createdAt = now,
         updatedAt = now,
     )
@@ -90,8 +99,109 @@ object ProjectOps {
         return project.copy(narrationMode = mode.id, updatedAt = now)
     }
 
-    fun recordExport(project: Project, fileName: String, now: Long): Project =
-        project.copy(lastExportName = fileName, lastExportAt = now, updatedAt = now)
+    fun recordExport(
+        project: Project,
+        fileName: String,
+        now: Long,
+        uri: String = "",
+        displayPath: String = "",
+        conversationStep: String = "",
+    ): Project = project.copy(
+        lastExportName = fileName,
+        lastExportAt = now,
+        lastExportUri = uri.ifBlank { project.lastExportUri },
+        lastExportDisplayPath = displayPath.ifBlank { project.lastExportDisplayPath },
+        conversationStep = conversationStep.ifBlank { project.conversationStep },
+        updatedAt = now,
+    )
+
+    /** Inline scenario edit: saves immediately and invalidates anything built from the old text. */
+    fun updateScenarioNarration(project: Project, index: Int, narration: String, now: Long): Project {
+        val plan = project.script ?: return project
+        if (index !in plan.scenes.indices) return project
+        val scenes = plan.scenes.toMutableList()
+        scenes[index] = scenes[index].copy(narration = narration)
+        return project.copy(
+            scriptJson = ScriptValidator.encode(plan.copy(scenes = scenes)),
+            timingsJson = "",
+            sampleAudioPath = "",
+            fullAudioPath = "",
+            framePaths = emptyList(),
+            scenarioApproved = false,
+            sampleApproved = false,
+            framesApproved = false,
+            conversationStep = ConversationStep.SCENARIO.id,
+            lastExportName = "",
+            lastExportAt = 0L,
+            lastExportUri = "",
+            lastExportDisplayPath = "",
+            updatedAt = now,
+        )
+    }
+
+    /** Saves the reviewed scenario (trimmed per scene) and opens the voice sample step. */
+    fun approveScenario(project: Project, plan: ScriptPlan, now: Long): Project {
+        val cleanPlan = plan.copy(scenes = plan.scenes.map { it.copy(narration = it.narration.trim()) })
+        // Old animation code belongs to the old script; keep it in history and build fresh code later.
+        val archived = setHtml(project, "", "قبل از تغییر سناریو", now)
+        return archived.copy(
+            scriptJson = ScriptValidator.encode(cleanPlan),
+            timingsJson = "",
+            sampleAudioPath = "",
+            fullAudioPath = "",
+            framePaths = emptyList(),
+            scenarioApproved = true,
+            sampleApproved = false,
+            framesApproved = false,
+            conversationStep = ConversationStep.SAMPLE.id,
+            lastExportName = "",
+            lastExportAt = 0L,
+            lastExportUri = "",
+            lastExportDisplayPath = "",
+            updatedAt = now,
+        )
+    }
+
+    fun setSampleAudio(project: Project, path: String, now: Long): Project =
+        project.copy(sampleAudioPath = path, conversationStep = ConversationStep.SAMPLE.id, updatedAt = now)
+
+    /** Approves the sample; the full narration is built next under the same step. */
+    fun approveSample(project: Project, now: Long): Project = project.copy(
+        sampleApproved = true,
+        conversationStep = ConversationStep.FULL_AUDIO.id,
+        updatedAt = now,
+    )
+
+    /** Stores the full narration timeline and WAV, then opens the frame step. */
+    fun setFullNarration(project: Project, timingsJson: String, fullAudioPath: String, now: Long): Project = project.copy(
+        timingsJson = timingsJson,
+        fullAudioPath = fullAudioPath,
+        framePaths = emptyList(),
+        framesApproved = false,
+        conversationStep = ConversationStep.FRAMES.id,
+        updatedAt = now,
+    )
+
+    fun setFrames(project: Project, paths: List<String>, now: Long): Project = project.copy(
+        framePaths = paths.take(ConversationFlow.FRAME_LABELS.size),
+        framesApproved = false,
+        conversationStep = ConversationStep.FRAMES.id,
+        updatedAt = now,
+    )
+
+    fun approveFrames(project: Project, now: Long): Project = project.copy(
+        framesApproved = true,
+        conversationStep = ConversationStep.PREVIEW.id,
+        updatedAt = now,
+    )
+
+    /** A manual code edit invalidates the captured frames; the next frame build recaptures them. */
+    fun invalidateFrames(project: Project, now: Long): Project = project.copy(
+        framePaths = emptyList(),
+        framesApproved = false,
+        conversationStep = ConversationStep.FRAMES.id,
+        updatedAt = now,
+    )
 
     /** Real search over title and topic. Blank query returns the list unchanged. */
     fun filtered(projects: List<Project>, query: String): List<Project> {

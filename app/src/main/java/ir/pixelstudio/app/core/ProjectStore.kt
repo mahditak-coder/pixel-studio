@@ -44,6 +44,21 @@ data class Project(
     val htmlHistory: List<CodeVersion> = emptyList(),
     val lastExportName: String = "",
     val lastExportAt: Long = 0L,
+    /** Content URI and display path of the last export, so the final card can be restored. */
+    val lastExportUri: String = "",
+    val lastExportDisplayPath: String = "",
+    /** Current conversation step id (see [ConversationStep]). */
+    val conversationStep: String = ConversationStep.SCENARIO.id,
+    /** Approved gates of the conversation flow. */
+    val scenarioApproved: Boolean = false,
+    val sampleApproved: Boolean = false,
+    val framesApproved: Boolean = false,
+    /** App-owned WAV of the short voice sample (first sentence). */
+    val sampleAudioPath: String = "",
+    /** App-owned WAV of the full narration timeline, aligned with [timingsJson]. */
+    val fullAudioPath: String = "",
+    /** App-owned PNG preview frames: start, middle, end. */
+    val framePaths: List<String> = emptyList(),
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     /** Script plan JSON from the review stage (empty for v1 projects). */

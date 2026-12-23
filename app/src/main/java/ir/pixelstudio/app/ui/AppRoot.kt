@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ir.pixelstudio.app.core.AspectRatio
+import ir.pixelstudio.app.core.ConversationStep
 import ir.pixelstudio.app.core.GenerationManager
 import ir.pixelstudio.app.core.LlmClient
 import ir.pixelstudio.app.core.OutputNaming
@@ -60,8 +61,17 @@ fun AppRoot(
         exportManager.state.collect { st ->
             if (st is ExportState.Done && st.projectId.isNotBlank()) {
                 val p = repository.get(st.projectId)
-                if (p != null && p.lastExportName != st.fileName) {
-                    repository.save(ProjectOps.recordExport(p, st.fileName, System.currentTimeMillis()))
+                if (p != null && (p.lastExportName != st.fileName || p.lastExportUri != st.uri.toString())) {
+                    repository.save(
+                        ProjectOps.recordExport(
+                            project = p,
+                            fileName = st.fileName,
+                            now = System.currentTimeMillis(),
+                            uri = st.uri.toString(),
+                            displayPath = st.displayPath,
+                            conversationStep = ConversationStep.DONE.id,
+                        ),
+                    )
                 }
             }
         }
