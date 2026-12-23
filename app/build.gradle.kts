@@ -81,6 +81,11 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    androidResources {
+        // sherpa-onnx reads asset models with AAsset_getBuffer, which only works for
+        // uncompressed assets. Keep the bundled voice model and its tokens uncompressed.
+        noCompress += listOf("onnx", "txt")
+    }
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
