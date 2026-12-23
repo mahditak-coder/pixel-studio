@@ -62,4 +62,15 @@ class SettingsStore(context: Context) {
     fun setBaseUrl(provider: Provider, url: String) {
         prefs.edit().putString("base_${provider.id}", url.trim()).apply()
     }
+
+    /** Output token limit; higher values help long animations finish without truncation. */
+    var maxOutputTokens: Int
+        get() = prefs.getInt("max_output_tokens", 16384).coerceIn(1024, 32768)
+        set(v) = prefs.edit().putInt("max_output_tokens", v.coerceIn(1024, 32768)).apply()
+
+    fun clearModel(provider: Provider) {
+        prefs.edit().remove("model_${provider.id}").apply()
+    }
+
+    private fun prefsString(key: String): String? = prefs.getString(key, null)
 }

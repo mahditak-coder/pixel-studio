@@ -1,6 +1,7 @@
 package ir.pixelstudio.app.core
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -45,12 +46,25 @@ data class Project(
     val lastExportAt: Long = 0L,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
+    /** Script plan JSON from the review stage (empty for v1 projects). */
+    val scriptJson: String = "",
+    /** Measured scene timings JSON produced after TTS (empty until measured). */
+    val timingsJson: String = "",
+    val subtitleStyle: String = "bar",
+    val musicEnabled: Boolean = true,
+    val sfxEnabled: Boolean = true,
+    val musicVolume: Float = 0.20f,
 ) {
     val aspect: AspectRatio get() = AspectRatio.fromId(aspectId)
     val spec: VideoSpec get() = VideoSpec(aspect, durationSeconds.coerceIn(10, 60))
     val hasHtml: Boolean get() = html.isNotBlank()
     val narration: NarrationMode get() = NarrationMode.fromId(narrationMode)
     val hasExport: Boolean get() = lastExportAt > 0L && lastExportName.isNotBlank()
+    val script: ScriptPlan? get() = if (scriptJson.isBlank()) null else runCatching { ScriptValidator.parse(scriptJson).getOrNull() }.getOrNull()
+    val timings: List<SceneTiming> get() = if (timingsJson.isBlank()) emptyList() else runCatching {
+        Json { ignoreUnknownKeys = true }.decodeFromString<List<SceneTiming>>(timingsJson)
+    }.getOrDefault(emptyList())
+    val hasScript: Boolean get() = scriptJson.isNotBlank()
 }
 
 @Serializable

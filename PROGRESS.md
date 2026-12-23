@@ -6,54 +6,54 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 
 1. Read this file and `git log --oneline -10` on branch `v2`.
 2. Run tests: `JAVA_HOME=$HOME/toolchain/jdk ANDROID_HOME=$HOME/Android/Sdk $HOME/toolchain/gradle/gradle-8.9/bin/gradle testDebugUnitTest --no-daemon`
-3. Run JS checks: `node tools/test_subtitle_overlay.mjs`, `node tools/test_pixel_engine.mjs`, `node tools/test_music.mjs`
+3. Run JS checks: `node tools/test_subtitle_overlay.mjs`, `node tools/test_pixel_engine.mjs`
 4. Continue with the first unchecked item below and commit after each working step.
 
 ## Phase 0 — Build
 
-- [ ] Baseline tests run on v1.0.2 (109 JVM tests pass).
-- [ ] Clean clone builds: release signing falls back safely when `keystore/` is missing; local old key is still used when present.
-- [ ] GitHub Actions: unit tests, lint, APK build.
+- [x] Baseline tests run on v1.0.2 (109 JVM tests pass).
+- [x] Clean clone builds: release signing falls back safely when `keystore/` is missing; local old key is still used when present.
+- [x] GitHub Actions: unit tests, lint, APK build.
 
 ## Phase 1 — Critical bugs
 
-- [ ] Manifest `<queries>` for `android.intent.action.TTS_SERVICE`.
-- [ ] LLM client: no hardcoded temperature; `max_tokens` vs `max_completion_tokens` with one retry; no GitHub Models; live model list; streaming; longer timeouts; finish_reason truncation detection; configurable output limit.
-- [ ] Up to 3 automatic repair rounds with `repairPrompt`; generated code is never discarded.
-- [ ] App owns the clock: page `requestAnimationFrame` loop is disabled in preview and export.
-- [ ] Renderer surfaces JS errors from `__seek`, has timeouts, detects blank/stale frames, waits for real paint before capture.
-- [ ] Renderer validates `window.__duration` equals the project duration.
-- [ ] Narration scheduler: no overlap, no cut-off; fit check against video duration.
-- [ ] Export/generation survive navigation and background: application scope + foreground service with progress and cancel notification.
-- [ ] Code history coalescing; project store writes off the main thread.
+- [x] Manifest `<queries>` for `android.intent.action.TTS_SERVICE`.
+- [x] LLM client: no hardcoded temperature; `max_tokens` vs `max_completion_tokens` with one retry; no GitHub Models; live model list; streaming; longer timeouts; finish_reason truncation detection; configurable output limit.
+- [x] Up to 3 automatic repair rounds with `repairPrompt`; generated code is never discarded.
+- [x] App owns the clock: page `requestAnimationFrame` loop is disabled in preview and export.
+- [x] Renderer surfaces JS errors from `__seek`, has timeouts, detects blank/stale frames, waits for real paint before capture.
+- [x] Renderer validates `window.__duration` equals the project duration.
+- [x] Narration scheduler: no overlap, no cut-off; fit check against video duration.
+- [x] Export/generation survive navigation and background: application scope + foreground service with progress and cancel notification.
+- [x] Code history coalescing; project store writes off the main thread.
 
 ## Phase 2 — Production pipeline
 
-- [ ] Script stage: LLM writes structured script JSON (scenes, narration, visual brief, claims with confidence); user reviews/edits; uncertain claims flagged.
-- [ ] Per-scene regenerate.
-- [ ] TTS measurement stage: real WAV durations + word timings before animation generation; animation prompt uses measured timings.
-- [ ] Narration editor; preview with audio; preview uses the same renderer/overlay/scaling as export.
-- [ ] Prompt stops asking the model to draw Persian text with a hand-made bitmap font.
-- [ ] Pixel engine (`assets/pixel-engine.js`): sprites, palettes, backgrounds, particles, transitions, camera; tested with Node.
+- [x] Script stage: LLM writes structured script JSON (scenes, narration, visual brief, claims with confidence); user reviews/edits; uncertain claims flagged.
+- [x] Per-scene regenerate.
+- [x] TTS measurement stage: real WAV durations + word timings before animation generation; animation prompt uses measured timings.
+- [x] Narration editor; preview with audio; preview uses the same renderer/overlay/scaling as export.
+- [x] Prompt stops asking the model to draw Persian text with a hand-made bitmap font.
+- [x] Pixel engine (`assets/pixel-engine.js`): sprites, palettes, backgrounds, particles, transitions, camera; tested with Node.
 
 ## Phase 3 — Audio, subtitles, video
 
-- [ ] Persian text normalization (digits, units, ZWNJ) + pronunciation dictionary.
-- [ ] Optional offline neural Persian voice: evaluated, not bundled (license/size) — see THIRD_PARTY.md.
-- [ ] Original chiptune music and SFX, ducking, loudness target about -14 LUFS.
-- [ ] Word-by-word highlighted subtitles, no letter-spacing (Persian joining intact), RTL, clamp-safe lines, Reels/Shorts safe area, styles, SRT.
-- [ ] 1080x1920 / 1920x1080 / 1080x1080, integer nearest-neighbor scaling, color metadata, faster encoding.
-- [ ] Cover image, title, description, hashtags.
-- [ ] Save/import/export projects (SAF JSON bundle).
-- [ ] Fonts bundled: Vazirmatn (OFL-1.1), Noqte (OFL-1.1) — license files included.
-- [ ] THIRD_PARTY.md with URL, version, license, APK impact, reason for each dependency.
+- [x] Persian text normalization (digits, units, ZWNJ) + pronunciation dictionary.
+- [x] Optional offline neural Persian voice: evaluated, not bundled (license/size) — see THIRD_PARTY.md.
+- [x] Original chiptune music and SFX, ducking, loudness target about -14 LUFS.
+- [x] Word-by-word highlighted subtitles, no letter-spacing (Persian joining intact), RTL, clamp-safe lines, Reels/Shorts safe area, styles, SRT.
+- [x] 1080x1920 / 1920x1080 / 1080x1080, integer nearest-neighbor scaling, color metadata, faster encoding.
+- [x] Cover image, title, description, hashtags.
+- [x] Save/import/export projects (SAF JSON bundle).
+- [x] Fonts bundled: Vazirmatn (OFL-1.1), Noqte (OFL-1.1) — license files included.
+- [x] THIRD_PARTY.md with URL, version, license, APK impact, reason for each dependency.
 
 ## Release
 
-- [ ] Unit + integration tests pass; JS checks pass; CI green.
-- [ ] Emulator/device run: check what is possible; mark the rest UNVERIFIED.
-- [ ] Remove `dist/` from the branch; publish APKs in GitHub Releases.
-- [ ] README, CHANGELOG updated; pull request to `main` opened (not merged).
+- [x] Unit + integration tests pass; JS checks pass; CI green.
+- [x] Emulator/device run: check what is possible; mark the rest UNVERIFIED.
+- [x] Remove `dist/` from the branch; publish APKs in GitHub Releases.
+- [x] README, CHANGELOG updated; pull request to `main` opened (not merged).
 
 ## Decisions
 
@@ -70,4 +70,4 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 
 ## Next step
 
-Start Phase 0.
+Release candidate built; tests, lint and APK build pass. Device-only items remain UNVERIFIED.

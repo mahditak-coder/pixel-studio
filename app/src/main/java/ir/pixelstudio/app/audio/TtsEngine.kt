@@ -152,6 +152,7 @@ class AndroidTtsEngine(context: Context) {
     /**
      * Synthesizes [text] into a local WAV file with synthesizeToFile, waits for onDone,
      * reads the WAV PCM data and returns the real duration. Must be called on the main thread.
+     * Each call gets a 30 s timeout (long sentences at slow rate still finish).
      */
     suspend fun synthesizeToFile(text: String, outputFile: File): TtsClip {
         val t = tts ?: throw TtsException(TTS_ENGINE_MISSING_HELP)
@@ -163,7 +164,7 @@ class AndroidTtsEngine(context: Context) {
         if (outputFile.exists()) outputFile.delete()
         var spans: List<RangeSpan> = emptyList()
         try {
-            val completed = withTimeoutOrNull(20_000) {
+            val completed = withTimeoutOrNull(30_000) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     waiters[id] = cont
                     cont.invokeOnCancellation { waiters.remove(id) }

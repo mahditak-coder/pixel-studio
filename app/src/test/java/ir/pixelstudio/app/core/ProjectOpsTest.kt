@@ -29,7 +29,7 @@ class ProjectOpsTest {
         assertEquals(1, updated.htmlHistory.size)
         val v = updated.htmlHistory[0]
         assertEquals(old, v.html)
-        assertEquals(1000L, v.savedAt)
+        assertEquals(2000L, v.savedAt)
         assertEquals("قبل از ساخت دوباره", v.note)
         assertEquals(2000L, updated.updatedAt)
         assertEquals("آتشفشان", updated.title)
@@ -62,6 +62,25 @@ class ProjectOpsTest {
         assertEquals("<html>v14</html>", p.htmlHistory.first().html)
         assertEquals("<html>v5</html>", p.htmlHistory.last().html)
         assertEquals("<html>v15</html>", p.html)
+    }
+
+    @Test
+    fun setHtml_coalescingCodeEditsKeepsOnlyOriginalBeforeEdit() {
+        val p = base("<html>v0</html>")
+        val e1 = ProjectOps.setHtml(p, "<html>v1</html>", ProjectOps.CODE_EDIT_NOTE, 10_000, ProjectOps.CODE_EDIT_COALESCE_MS)
+        val e2 = ProjectOps.setHtml(e1, "<html>v2</html>", ProjectOps.CODE_EDIT_NOTE, 15_000, ProjectOps.CODE_EDIT_COALESCE_MS)
+        val e3 = ProjectOps.setHtml(e2, "<html>v3</html>", ProjectOps.CODE_EDIT_NOTE, 20_000, ProjectOps.CODE_EDIT_COALESCE_MS)
+        assertEquals("<html>v3</html>", e3.html)
+        assertEquals(1, e3.htmlHistory.size)
+        assertEquals("<html>v0</html>", e3.htmlHistory[0].html)
+        // After the window a new history entry is made.
+        val later = ProjectOps.setHtml(e3, "<html>v4</html>", ProjectOps.CODE_EDIT_NOTE, 200_000, ProjectOps.CODE_EDIT_COALESCE_MS)
+        assertEquals(2, later.htmlHistory.size)
+        assertEquals("<html>v3</html>", later.htmlHistory[0].html)
+        assertEquals("<html>v0</html>", later.htmlHistory[1].html)
+        // A different note never coalesces.
+        val other = ProjectOps.setHtml(e1, "<html>gen</html>", "قبل از ساخت انیمیشن", 12_000, ProjectOps.CODE_EDIT_COALESCE_MS)
+        assertEquals(2, other.htmlHistory.size)
     }
 
     // --- restoreVersion ---

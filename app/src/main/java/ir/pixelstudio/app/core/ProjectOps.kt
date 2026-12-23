@@ -7,15 +7,35 @@ package ir.pixelstudio.app.core
 object ProjectOps {
     const val HISTORY_LIMIT = 10
 
-    /** Sets new HTML and pushes the previous non-empty HTML into history. Same HTML only bumps updatedAt. */
-    fun setHtml(project: Project, newHtml: String, note: String, now: Long): Project {
+    const val CODE_EDIT_NOTE = "قبل از ویرایش کد"
+    const val CODE_EDIT_COALESCE_MS = 60_000L
+
+    /**
+     * Sets new HTML and pushes the previous non-empty HTML into history. Same HTML only bumps updatedAt.
+     * When [coalesceWindowMs] > 0 and the newest history entry has the same [note] and is younger,
+     * the original pre-edit version is kept once instead of flooding history on every keystroke pause.
+     */
+    fun setHtml(
+        project: Project,
+        newHtml: String,
+        note: String,
+        now: Long,
+        coalesceWindowMs: Long = 0L,
+    ): Project {
         if (newHtml == project.html) return project.copy(updatedAt = now)
-        val history = buildList {
-            if (project.html.isNotBlank()) {
-                add(CodeVersion(savedAt = project.updatedAt.takeIf { it > 0L } ?: now, html = project.html, note = note))
-            }
-            addAll(project.htmlHistory)
-        }.take(HISTORY_LIMIT)
+        val top = project.htmlHistory.firstOrNull()
+        val canCoalesce = coalesceWindowMs > 0L && project.html.isNotBlank() && top != null &&
+            top.note == note && now - top.savedAt in 0..coalesceWindowMs
+        val history = if (canCoalesce) {
+            project.htmlHistory.take(HISTORY_LIMIT)
+        } else {
+            buildList {
+                if (project.html.isNotBlank()) {
+                    add(CodeVersion(savedAt = now, html = project.html, note = note))
+                }
+                addAll(project.htmlHistory)
+            }.take(HISTORY_LIMIT)
+        }
         return project.copy(html = newHtml, htmlHistory = history, updatedAt = now)
     }
 
