@@ -50,12 +50,24 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 - [x] ONNX proof script: `tools/persian_g2p_tts_proof.py` mirrors the Kotlin rules, checks every phoneme is in the model `tokens.txt`/`phoneme_id_map`, builds the piper id sequence (`^`=1, `_`=0, `$`=2), runs the real ONNX model with onnxruntime `CPUExecutionProvider`, and writes 22,050 Hz mono 16-bit WAVs.
 - [x] sherpa-onnx 2.0.4 Android AAR added from `app/libs/sherpa-onnx-2.0.4.aar`; `assembleDebug` and `assembleRelease` pass.
 - [ ] Running the G2P or sherpa-onnx on a real Android device: UNVERIFIED (no device or emulator).
-- [ ] Bundling the `fa_IR-amir-medium` voice model into the APK: not done, needs user approval.
+- [x] Bundling the `fa_IR-amir-medium` voice model into the APK: done. The CC0 model is in `app/src/main/assets/tts/fa_IR-amir-medium/` (`fa_IR-amir-medium.onnx`, `tokens.txt`, `fa_IR-amir-medium.onnx.json`) and read by sherpa-onnx directly from assets. `espeak-ng-data` is not bundled. See THIRD_PARTY.md.
+
+## Offline neural narration (sherpa-onnx + bundled model)
+
+- [x] `NeuralTtsEngine` (`app/src/main/java/ir/pixelstudio/app/audio/NeuralTtsEngine.kt`): `PersianG2p.phonemize` -> Unicode codepoints in `GenerationConfig.phonemeCodepoints` -> `OfflineTts.generateWithConfig` -> float samples -> `WavPcm.pcm16` / `WavPcm.encode` -> mono 16-bit WAV -> existing `TtsClip` (empty ranges, so `NarrationTiming.splitWordsProportional` is used unchanged).
+- [x] `NeuralVoiceModel` (`app/src/main/java/ir/pixelstudio/app/tts/NeuralVoiceModel.kt`): asset paths, sizes, SHA-256 and model scales; `isAvailable` checks `AssetManager.openFd` lengths (63,152,970 and 940 bytes).
+- [x] `NarrationEngines` / `NarrationVoices` (`app/src/main/java/ir/pixelstudio/app/audio/NarrationEngines.kt`): shared engine selection for measurement, export and the audio sheet.
+  - `""` (project default) = bundled neural voice when available, otherwise Android `fa-IR` default with the warning `مدل صدای آفلاین در دسترس نبود؛ روایت با موتور صدای گوشی ساخته می‌شود.`
+  - `"neural:fa_IR-amir-medium"` = neural voice explicitly; throws `NEURAL_ENGINE_UNAVAILABLE_HELP` if unavailable (no silent fallback).
+  - `"system:default"` = phone default `fa-IR` voice; any other string = existing Android voice name.
+- [x] `AndroidTtsEngine` implements the same `NarrationSynth` interface; `NarrationMeasurer` and `ExportManager` use `NarrationEngines.open` and `engine.synthesize`.
+- [x] Audio sheet (`EditorScreen.kt`): same controls (narration/subtitles toggles, voice list, speed slider, sample playback). The neural voice row appears when the model is ready; the phone voice rows appear when Android TTS is ready; the error card appears only when neither engine works. Sample playback uses `PreviewAudioPlayer.playWav` for the neural voice and shows `در حال ساخت نمونه صدا…` while synthesizing. No screen redesign; `PersianG2p.EXCEPTIONS`, context rules and preview playback UI were not changed.
+- [ ] Phone behavior UNVERIFIED: neural synthesis on a device, sample playback, measured timings, subtitle timing and export with the neural voice. No device or emulator in this environment.
 
 ## Phase 3 — Audio, subtitles, video
 
 - [x] Persian text normalization (digits, units, ZWNJ) + pronunciation dictionary.
-- [x] Optional offline neural Persian voice: sherpa-onnx 2.0.4 runtime is now bundled as an AAR (`accfb16`); the Persian voice model is still not bundled (license/size) — see THIRD_PARTY.md.
+- [x] Offline neural Persian voice: sherpa-onnx 2.0.4 runtime (AAR, `accfb16`) and `vits-piper-fa_IR-amir-medium` (CC0) are bundled; the neural voice is used by default when available, with Android system TTS as fallback — see THIRD_PARTY.md.
 - [x] Original chiptune music and SFX, ducking, loudness target about -14 LUFS.
 - [x] Word-by-word highlighted subtitles, no letter-spacing (Persian joining intact), RTL, clamp-safe lines, Reels/Shorts safe area, styles, SRT.
 - [x] 1080x1920 / 1920x1080 / 1080x1080, integer nearest-neighbor scaling, color metadata, faster encoding.
@@ -95,7 +107,10 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 
 ## Decisions
 
-- Android TTS stays the default voice. sherpa-onnx 2.0.4 runtime (Apache-2.0, AAR in `app/libs/`) is now a Gradle dependency of the app; the Persian Piper voice model is still not bundled and needs user approval. The AAR has no Maven Central coordinates, so it is stored as a file. See THIRD_PARTY.md.
+- Voice model delivery: the model is bundled in the APK under `app/src/main/assets/tts/fa_IR-amir-medium/`, read directly by sherpa-onnx with `AssetManager` (`AAsset_getBuffer`), so `.onnx` and `.txt` assets are stored uncompressed (`androidResources { noCompress += listOf("onnx", "txt") }`). No download or runtime copy is needed. `espeak-ng-data` is not bundled because the app passes phoneme codepoints.
+- Default voice: an empty `Project.voiceName` (default of new and old projects) uses the bundled neural voice when the model is available, otherwise Android system TTS (`fa-IR`). Explicit `neural:fa_IR-amir-medium` forces neural and fails with a help message if unavailable; `system:default` or another Android voice name uses Android TTS. Android TTS is the fallback, not the default.
+- The Persian Piper voice model is CC0 and bundled; no GPL or non-commercial parts are included. sherpa-onnx 2.0.4 runtime (Apache-2.0, AAR in `app/libs/`) has no Maven Central coordinates, so it is stored as a file. See THIRD_PARTY.md.
+- The neural engine returns no word ranges, so word-level subtitle timings use the existing proportional fallback (`NarrationTiming.splitWordsProportional`).
 - Persian G2P is pure Kotlin (no espeak-ng, no GPL code). It outputs only tokens accepted by the `fa_IR-amir-medium` model. Stress placement and short-vowel insertion are approximations compared with espeak-ng.
 - Existing local key `keystore/debugsigned.jks` is reused when present so v1.0.2 installs upgrade in place. A clean clone/CI without the key builds a debug-signed release; such an APK cannot update over a v1.0.2 install made with the old key (package signature mismatch). CI accepts a base64 keystore secret to keep the same key.
 - Vazirmatn (OFL-1.1) bundled for UI and subtitle text; Noqte (OFL-1.1) used for pixel-style subtitle option. Both allow commercial use and embedding.
@@ -105,9 +120,25 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 
 - No Android device or emulator in this environment: device-only behavior is UNVERIFIED.
 - Actual API keys are not available: live provider calls are tested against a local mock server only.
-- Bundling the `fa_IR-amir-medium` voice model (about 63 MB ONNX + JSON + `tokens.txt` + `espeak-ng-data`) needs the user's approval.
-- sherpa-onnx AAR adds about 148 MB to each APK because all 4 ABIs are packaged uncompressed; reducing it (ABI filters or compressed native libs) needs user approval.
+- sherpa-onnx AAR adds about 148 MB to each APK because all 4 ABIs are packaged uncompressed; the bundled voice model adds about 63 MB more. Reducing it (ABI filters or compressed native libs) needs user approval.
+
+## Offline neural narration verification results (measured on 2026-12-23)
+
+- Voice samples: `samples/tts/{water,moon,plants,sound,heart}.wav`, 5 files, 623,482 bytes total, all mono 16-bit PCM at 22,050 Hz.
+  - `water.wav`: 144,266 bytes, 72,111 frames, 3.270 s, peak 0.5645, clipped 0
+  - `moon.wav`: 119,664 bytes, 59,810 frames, 2.712 s, peak 0.6481, clipped 0
+  - `plants.wav`: 134,188 bytes, 67,072 frames, 3.042 s, peak 0.5777, clipped 0
+  - `sound.wav`: 92,716 bytes, 46,336 frames, 2.101 s, peak 0.6227, clipped 0
+  - `heart.wav`: 132,648 bytes, 66,302 frames, 3.007 s, peak 0.7439, clipped 0
+- JVM tests: `./gradlew testDebugUnitTest --no-daemon` -> 190 tests, 0 failures, 0 errors, 0 skipped (178 previous + 8 `NarrationEnginesTest` + 4 `WavPcmEncodeTest`).
+- Lint: `./gradlew lintDebug --no-daemon` -> 0 errors, 15 warnings (all pre-existing; no new warning in the changed files).
+- Builds: `./gradlew assembleDebug assembleRelease --no-daemon` -> BUILD SUCCESSFUL.
+- APK sizes (bytes): debug 239,464,784 (was 177,024,926, +62,439,858); release 234,235,665 (was 171,047,381, +63,188,284).
+- APK assets (`unzip -lv`): `assets/tts/fa_IR-amir-medium/fa_IR-amir-medium.onnx` Stored 63,152,970 bytes and `tokens.txt` Stored 940 bytes in both APKs; `.onnx.json` deflated (1,171 bytes debug, 1,080 bytes release).
+- Model constants: sample rate 22,050 Hz, 1 speaker, `noise_scale` 0.667, `noise_scale_w` 0.8, `length_scale` 1.0, `silence_scale` 0.2.
+- UNVERIFIED on phone: neural engine load and synthesis, sample playback, measured timings, subtitle timing and export with the neural voice, Android fallback path.
+- Commits: `77ada01` (bundle voice model assets), `0225cc0` (offline neural narration engine and fallback).
 
 ## Next step
 
-Persian G2P, JVM tests, ONNX proof and sherpa-onnx 2.0.4 AAR are in place; tests (178) and both APK builds pass. Device-only items remain UNVERIFIED; they need a run on a real Android phone (see the checklist in the final report / PR #1).
+Persian G2P, JVM tests, ONNX proof, sherpa-onnx 2.0.4 AAR and the bundled `fa_IR-amir-medium` voice model with `NeuralTtsEngine` are in place; 190 tests, lint (0 errors) and both APK builds pass. Device-only items remain UNVERIFIED; they need a run on a real Android phone (see the checklist in the final report / PR #1).

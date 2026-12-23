@@ -34,8 +34,8 @@ Anything not bundled is listed with the reason and the user approval needed.
 - Contents: Java API in `classes.jar` (`com.k2fsa.sherpa.onnx.OfflineTts`, `OfflineTtsConfig`, `OfflineTtsModelConfig`, `OfflineTtsVitsModelConfig`) and native libraries for 4 ABIs: `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64` (`libonnxruntime.so`, `libsherpa-onnx-c-api.so`, `libsherpa-onnx-cxx-api.so`, `libsherpa-onnx-jni.so`). ONNX Runtime is included inside the AAR (MIT).
 - APK impact, measured on this branch: debug 27,818,384 -> 177,024,926 bytes (+149,206,542); release 22,589,353 -> 171,047,381 bytes (+148,458,028). Native libraries are stored uncompressed by the default Android packaging.
 - Build check: `./gradlew assembleDebug assembleRelease` passes with the AAR; `SherpaOnnxDependencyTest` checks that the `OfflineTts` classes are on the classpath.
-- Why: offline neural Persian TTS runtime. The app still defaults to Android TTS (`fa-IR`).
-- Status: runtime compiled into the APK; running it on a device is UNVERIFIED (no device or emulator in this environment). The voice model is not bundled.
+- Why: offline neural Persian TTS runtime for the bundled voice model below. The app uses the bundled neural voice for the default voice when it is available, and keeps Android system TTS (`fa-IR`) as fallback.
+- Status: runtime and voice model are compiled into the APK; running them on a device is UNVERIFIED (no device or emulator in this environment).
 
 ### ONNX Runtime (inside the sherpa-onnx AAR)
 - URL: https://github.com/microsoft/onnxruntime
@@ -45,15 +45,24 @@ Anything not bundled is listed with the reason and the user approval needed.
 - APK impact: included in the sizes above; `libonnxruntime.so` is 89,681,420 bytes uncompressed across the four ABIs.
 - Why: the inference engine used by sherpa-onnx. It is shipped only as part of the official AAR.
 
-## Evaluated but NOT bundled (need user approval)
-
-### Persian voice model: vits-piper-fa_IR-amir-medium (NOT bundled)
+### Persian voice model: vits-piper-fa_IR-amir-medium
 - URL: https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-amir-medium.tar.bz2 (also in rhasspy/piper-voices at `fa/fa_IR/amir/medium/`)
 - Version checked: `vits-piper-fa_IR-amir-medium`, 22,050 Hz, 1 speaker, medium quality
-- License: CC0 — the `MODEL_CARD` in the archive states `License: CC0` for the dataset (https://datacula.com/tts-databases). The model card notes that the voice is fine-tuned from an English base model. The model files are not committed to this repository.
-- Size: `fa_IR-amir-medium.onnx` is 63,152,970 bytes; `fa_IR-amir-medium.onnx.json` is 4,958 bytes; `tokens.txt` is 940 bytes (157 tokens); the archive also includes `espeak-ng-data`.
-- Why not bundled: the voice model is not committed to the repository, so the APK does not include it. The model files must be shipped separately (assets or download) after user approval.
-- Model details: `espeak.voice` = `fa`, `inference.noise_scale` = 0.667, `length_scale` = 1, `noise_w` = 0.8, `phoneme_type` = `espeak`, `num_symbols` = 256.
+- License: CC0 — the `MODEL_CARD` in the archive states `License: CC0` for the dataset (https://datacula.com/tts-databases). The model card notes that the voice is fine-tuned from an English base model. Commercial use is allowed.
+- Bundled files:
+  - `app/src/main/assets/tts/fa_IR-amir-medium/fa_IR-amir-medium.onnx` — 63,152,970 bytes, SHA-256 `ec6cf5d89067fcf72c410206d42b83ebaf95ee8219ecd169c85c6868a2ab977c`
+  - `app/src/main/assets/tts/fa_IR-amir-medium/tokens.txt` — 940 bytes (157 tokens), SHA-256 `ef3a7e4a8d1af0c9d4dc45aaae1a6242ebe24a7ed6f3d025a49eb29682784c6d`
+  - `app/src/main/assets/tts/fa_IR-amir-medium/fa_IR-amir-medium.onnx.json` — 4,958 bytes, SHA-256 `75f918a3bf0f57a9179abe725af529f2a5c79d6c899e2a84aec76c685d5dfb9a` (kept for reference; not read by sherpa-onnx at runtime)
+- Delivery decision: the model is bundled inside the APK as Android assets and read directly by sherpa-onnx with `AssetManager` (`OfflineTts(assetManager, config)` -> `AAsset_getBuffer`). No download, no network and no extra copy on the device are needed. `app/build.gradle.kts` sets `androidResources { noCompress += listOf("onnx", "txt") }` because `AAsset_getBuffer` only works for uncompressed assets.
+- APK check (measured with `unzip -lv`): `assets/tts/fa_IR-amir-medium/fa_IR-amir-medium.onnx` is `Stored` (63,152,970 bytes) and `tokens.txt` is `Stored` (940 bytes) in both the debug and the release APK; `fa_IR-amir-medium.onnx.json` is deflated (1,171 bytes debug, 1,080 bytes release).
+- APK impact, measured on this branch: debug 177,024,926 -> 239,464,784 bytes (+62,439,858); release 171,047,381 -> 234,235,665 bytes (+63,188,284). The extra release bytes are zipalign padding for the uncompressed `.onnx` asset.
+- Availability check at runtime: `NeuralVoiceModel.isAvailable` opens both assets with `AssetManager.openFd` and compares their length with the recorded byte counts (63,152,970 and 940). If either check fails, the app falls back to Android system TTS for the default voice.
+- `espeak-ng-data` from the upstream archive is NOT bundled: the app creates phonemes itself with the pure-Kotlin `PersianG2p` and passes Unicode codepoints in `GenerationConfig.phonemeCodepoints`, so the espeak-ng text frontend is never called.
+- Why: offline neural Persian narration shipped with the app, including for users without a Persian Android TTS voice.
+- Model details: `espeak.voice` = `fa`, `inference.noise_scale` = 0.667, `length_scale` = 1, `noise_w` = 0.8, `phoneme_type` = `espeak`, `num_symbols` = 256, `num_speakers` = 1.
+- Why bundled without extra approval: CC0 license, no GPL or non-commercial parts, and offline operation was requested.
+
+## Evaluated but NOT bundled
 
 ### Persian Piper / VITS voices
 - URL: https://github.com/rhasspy/piper (and Persian voice repos such as `mohamadhasan/...` / community Persian VITS models)
@@ -90,5 +99,5 @@ Anything not bundled is listed with the reason and the user approval needed.
 ## License check summary
 - Bundled fonts: OFL-1.1, commercial use and embedding allowed. No GPL or non-commercial parts are bundled.
 - Bundled runtime: sherpa-onnx 2.0.4 AAR (Apache-2.0, with ONNX Runtime MIT inside the AAR).
-- No GPL-3 (espeak-ng) or non-commercial model parts are bundled.
-- The `fa_IR-amir-medium` voice model is not bundled; adding it to the APK needs user approval.
+- Bundled voice model: `vits-piper-fa_IR-amir-medium` (CC0).
+- No GPL-3 (espeak-ng) or non-commercial model parts are bundled. `espeak-ng-data` is not included.
