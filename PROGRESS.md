@@ -55,12 +55,12 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 - [x] Remove `dist/` from the branch; publish APKs in GitHub Releases.
 - [x] README, CHANGELOG updated; pull request to `main` opened (not merged).
 
-## Verified results on `v2` (commit `f3d00f7`)
+## Verified results on `v2` (code commit `f3d00f7`, head `c172216`)
 
 - Local: 167 JVM tests pass; lint 0 errors; debug and release APKs build; Node checks (`test_subtitle_overlay.mjs`, `test_pixel_engine.mjs`) print `ALL CHECKS PASSED`.
-- GitHub Actions run `51255829265` (push) and run `51255877709` (pull_request): all 3 jobs completed with success — `Unit tests and JS checks`, `Android lint`, `Build APKs`.
+- GitHub Actions: on `f3d00f7` runs `51255829265` (push) and `51255877709` (pull_request) completed with success; on `c172216` runs `51257115694` (push) and `51257126355` (pull_request) completed with success. Each run has 3 jobs: `Unit tests and JS checks`, `Android lint`, `Build APKs`.
 - Pull request #1: https://github.com/mahditak-coder/pixel-studio/pull/1 (open, not merged).
-- GitHub Release `v2.0.0`: https://github.com/mahditak-coder/pixel-studio/releases/tag/v2.0.0
+- GitHub Release `v2.0.0` (tag points at `f3d00f7`, the commit the APKs were built from): https://github.com/mahditak-coder/pixel-studio/releases/tag/v2.0.0
   - `PixelStudio-v2.0.0-debug.apk` (27,785,557 bytes)
   - `PixelStudio-v2.0.0-release.apk` (22,589,353 bytes) — signed with the local old key `Pixel Studio Debug` (SHA-256 `ecee22deceb918ef0c30767af741007603b90d99f8912b3b2ae02f5cc094f9b6`), so it can update v1.0.2 installs in place.
   - APKs built by CI without the keystore secrets are debug-signed and cannot update a v1.0.2 install made with the old key.
