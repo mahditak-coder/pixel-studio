@@ -8,10 +8,14 @@ data class ContractResult(val valid: Boolean, val errors: List<String>) {
 object ContractValidator {
 
     const val MAX_HTML_CHARS = 500_000
+    const val DURATION_TOLERANCE_SECONDS = 0.05
 
     private val canvasStageRegex = Regex("""<canvas\b[^>]*\bid\s*=\s*["']stage["']""", RegexOption.IGNORE_CASE)
     private val seekRegex = Regex("""window\.__seek\s*=""")
     private val durationRegex = Regex("""window\.__duration\s*=""")
+    private val durationValueRegex = Regex("""window\s*\.\s*__duration\s*=\s*([0-9]+(?:\.[0-9]+)?)""")
+    private val pixelEngineRegex = Regex("""\bPX\s*\.""")
+    private val motionEngineRegex = Regex("""\bPS\s*\.""")
 
     private data class Forbidden(val label: String, val pattern: Regex)
 
@@ -39,7 +43,15 @@ object ContractValidator {
     /** XML namespace URIs are identifiers, not network requests. */
     private val xmlNamespace = Regex("""https?://www\.w3\.org/[\w./#-]*""")
 
-    fun validate(html: String): ContractResult {
+    /** Reads the numeric constant assigned to `window.__duration`, or null when absent or not a constant. */
+    fun extractDurationSeconds(html: String): Double? =
+        durationValueRegex.find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+
+    fun validate(
+        html: String,
+        expectedDurationSeconds: Double? = null,
+        style: VideoStyle = VideoStyle.PIXEL_ART,
+    ): ContractResult {
         val errors = mutableListOf<String>()
         val code = html.trim()
         if (code.isEmpty()) {
@@ -62,6 +74,18 @@ object ContractValidator {
         }
         if (!durationRegex.containsMatchIn(code)) {
             errors += "قرارداد زمان رعایت نشده: window.__duration تعریف نشده است."
+        } else {
+            val duration = extractDurationSeconds(code)
+            if (duration == null) {
+                errors += "مقدار window.__duration باید یک عدد ثابت باشد (مثلاً window.__duration = 30;)."
+            } else {
+                if (duration <= 0.0) {
+                    errors += "مقدار window.__duration باید بزرگ‌تر از صفر باشد."
+                }
+                if (expectedDurationSeconds != null && kotlin.math.abs(duration - expectedDurationSeconds) > DURATION_TOLERANCE_SECONDS + 1e-9) {
+                    errors += "مدت انیمیشن (${fmt(duration)} ثانیه) با مدت پروژه (${fmt(expectedDurationSeconds)} ثانیه) یکی نیست."
+                }
+            }
         }
         val scan = xmlNamespace.replace(code, "")
         for (f in forbidden) {
@@ -69,40 +93,18 @@ object ContractValidator {
                 errors += "موارد ممنوع: ${f.label} پیدا شد."
             }
         }
-        validateNarration(code, errors)
+        validateStyleEngine(code, style, errors)
         return ContractResult(errors.isEmpty(), errors)
     }
 
-    /**
-     * window.__narration is optional: without it the video stays silent.
-     * When it is present it must be an array of {start, text} with strictly increasing numeric starts,
-     * non-empty text, and start < window.__duration.
-     */
-    private fun validateNarration(code: String, errors: MutableList<String>) {
-        when (val parsed = NarrationParser.parse(code)) {
-            is NarrationParse.Absent -> Unit
-            is NarrationParse.Invalid -> {
-                errors += "قرارداد روایت رعایت نشده: ${parsed.reason}"
+    /** The animation must be built with the engine of the chosen style. */
+    private fun validateStyleEngine(code: String, style: VideoStyle, errors: MutableList<String>) {
+        when (style) {
+            VideoStyle.PIXEL_ART -> if (!pixelEngineRegex.containsMatchIn(code) && !code.contains("window.PX")) {
+                errors += "این انیمیشن با موتور پیکسل‌آرت (PX) ساخته نشده است."
             }
-            is NarrationParse.Ok -> {
-                val duration = NarrationParser.extractDurationSeconds(code) ?: return
-                var previous = Double.NEGATIVE_INFINITY
-                for ((index, cue) in parsed.cues.withIndex()) {
-                    val label = "آیتم ${index + 1} روایت"
-                    if (cue.text.isBlank()) {
-                        errors += "$label: متن روایت خالی است."
-                    }
-                    if (cue.start < 0.0) {
-                        errors += "$label: start منفی است (${fmt(cue.start)})."
-                    }
-                    if (cue.start >= duration) {
-                        errors += "$label: start (${fmt(cue.start)}) باید کمتر از window.__duration (${fmt(duration)}) باشد."
-                    }
-                    if (cue.start <= previous) {
-                        errors += "$label: start باید اکیداً صعودی باشد (${fmt(cue.start)} بعد از ${fmt(previous)})."
-                    }
-                    previous = cue.start
-                }
+            VideoStyle.MOTION_GRAPHICS -> if (!motionEngineRegex.containsMatchIn(code) && !code.contains("window.PS")) {
+                errors += "این انیمیشن با موتور موشن‌گرافیک (PS) ساخته نشده است."
             }
         }
     }

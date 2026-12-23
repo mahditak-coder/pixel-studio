@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +54,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Settings tab (root of the bottom NavBar). Every change is auto-saved; there is no save button.
- * The only action here is the connection test.
+ * The model list comes from the provider's live /models endpoint, so retired model names are easy to replace.
  */
 @Composable
 fun SettingsScreen(
@@ -66,19 +67,25 @@ fun SettingsScreen(
     var model by remember { mutableStateOf(settingsStore.model(provider)) }
     var baseUrl by remember { mutableStateOf(settingsStore.baseUrl(provider)) }
     var apiKey by remember { mutableStateOf(secretStore.getKey(provider)) }
+    var maxTokens by remember { mutableIntStateOf(settingsStore.maxOutputTokens) }
+    var maxTokensText by remember { mutableStateOf(settingsStore.maxOutputTokens.toString()) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var liveModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var fetching by remember { mutableStateOf(false) }
+    var fetchMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun persist() {
         settingsStore.providerId = provider.id
         settingsStore.setModel(provider, model)
         settingsStore.setBaseUrl(provider, baseUrl)
+        settingsStore.maxOutputTokens = maxTokens
         secretStore.setKey(provider, apiKey)
     }
 
     // Auto-save after a short pause (no save button, no lost edits).
-    LaunchedEffect(provider, model, baseUrl, apiKey) {
+    LaunchedEffect(provider, model, baseUrl, apiKey, maxTokens) {
         delay(300)
         persist()
     }
@@ -90,6 +97,8 @@ fun SettingsScreen(
         baseUrl = settingsStore.baseUrl(p)
         apiKey = secretStore.getKey(p)
         testResult = null
+        liveModels = emptyList()
+        fetchMessage = null
     }
 
     Column(
@@ -104,7 +113,7 @@ fun SettingsScreen(
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(top = 14.dp),
         )
-        MutedText("مدل زبانی برای ساخت کد انیمیشن. تغییرها خودکار ذخیره می‌شوند.")
+        MutedText("مدل زبانی برای نوشتن سناریو و کد انیمیشن. تغییرها خودکار ذخیره می‌شوند.")
 
         MutedText("ارائه‌دهنده")
         ProviderSelector(provider = provider, enabled = !testing, onSelect = { selectProvider(it) })
@@ -120,10 +129,55 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (provider.suggestedModels.isNotEmpty()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    persist()
+                    fetching = true
+                    fetchMessage = null
+                    scope.launch {
+                        val cfg = LlmConfig(provider, apiKey, model.ifBlank { "-" }, baseUrl)
+                        when (val r = llmClient.listModels(cfg)) {
+                            is LlmResult.Success -> {
+                                liveModels = r.value
+                                if (model.isBlank()) {
+                                    model = r.value.firstOrNull { it.contains("flash", true) }
+                                        ?: r.value.firstOrNull { it.endsWith(":free") }
+                                        ?: r.value.first()
+                                }
+                                fetchMessage = "${faInt(r.value.size)} مدل زنده پیدا شد؛ یکی را انتخاب کنید."
+                            }
+                            is LlmResult.Failure -> fetchMessage = r.message
+                        }
+                        fetching = false
+                    }
+                },
+                enabled = !fetching && !testing,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+            ) {
+                if (fetching) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("دریافت فهرست مدل‌های زنده")
+            }
+            if (liveModels.isNotEmpty()) {
+                SuggestRow(suggestions = liveModels, onPick = { model = it; testResult = null }, title = "انتخاب از ${faInt(liveModels.size)} مدل")
+            }
+        }
+        fetchMessage?.let { MutedText(it) }
+
+        if (liveModels.isEmpty() && provider.suggestedModels.isNotEmpty()) {
             SuggestRow(
                 suggestions = provider.suggestedModels,
                 onPick = { model = it; testResult = null },
+                title = "پیشنهاد مدل‌ها: ${provider.suggestedModels.first()}",
             )
         }
 
@@ -155,7 +209,30 @@ fun SettingsScreen(
             )
         }
 
-        MutedText("کلید با EncryptedSharedPreferences و کلید Keystore رمز می‌شود و در لاگ نوشته نمی‌شود.")
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            OutlinedTextField(
+                value = maxTokensText,
+                onValueChange = { text ->
+                    maxTokensText = text.filter { it.isDigit() }.take(5)
+                    val v = maxTokensText.toIntOrNull()
+                    if (v != null) maxTokens = v.coerceIn(1024, 32768)
+                },
+                label = { Text("سقف توکن خروجی") },
+                singleLine = true,
+                enabled = !testing,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                supportingText = {
+                    Text("بین ۱۰۲۴ تا ۳۲۷۶۸. اگر کد ناقص آمد، بیشترش کنید.")
+                },
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        LaunchedEffect(maxTokens) {
+            maxTokensText = maxTokens.toString()
+        }
+
+        MutedText("کلید با EncryptedSharedPreferences و کلید Keystore رمز می‌شود و در لاگ نوشته نمی‌شود. خروجی مدل به‌صورت جریانی (streaming) خوانده می‌شود.")
 
         Button(
             onClick = {
@@ -163,7 +240,7 @@ fun SettingsScreen(
                 testing = true
                 testResult = null
                 scope.launch {
-                    val cfg = LlmConfig(provider, apiKey, model, baseUrl)
+                    val cfg = LlmConfig(provider, apiKey, model, baseUrl, maxOutputTokens = maxTokens)
                     val r = llmClient.testConnection(cfg)
                     testResult = when (r) {
                         is LlmResult.Success -> true to r.value
@@ -248,15 +325,15 @@ fun ProviderSelector(provider: Provider, enabled: Boolean, onSelect: (Provider) 
 }
 
 @Composable
-private fun SuggestRow(suggestions: List<String>, onPick: (String) -> Unit) {
+private fun SuggestRow(suggestions: List<String>, onPick: (String) -> Unit, title: String) {
     var expanded by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth()) {
+    Box {
         TextButton(
             onClick = { expanded = true },
             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
             modifier = Modifier.heightIn(min = 48.dp),
         ) {
-            Text("پیشنهاد مدل‌ها: ${suggestions.first()}")
+            Text(title, maxLines = 1)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             suggestions.forEach { s ->

@@ -39,6 +39,11 @@ class VideoFrameEncoder(
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+            // Explicit BT.709 limited-range SDR metadata, matching YuvMath's BT.601 matrix closely enough
+            // for pixel art and telling every player the exact color space of the stream.
+            setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+            setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
         }
         val c = MediaCodec.createEncoderByType(MIME)
         try {
@@ -199,10 +204,10 @@ class VideoFrameEncoder(
         const val MIME = "video/avc"
 
         fun defaultBitrate(width: Int, height: Int, fps: Int): Int {
-            // ~0.2 bits per pixel per frame, clamped to a sane range for 720p/1080p pixel art.
-            val bpp = 0.20
+            // Pixel art compresses well: ~0.10 bits per pixel per frame, clamped to 1.5..10 Mbps for 1080p.
+            val bpp = 0.10
             val raw = (width.toLong() * height * fps * bpp).toLong()
-            return raw.coerceIn(1_500_000L, 12_000_000L).toInt()
+            return raw.coerceIn(1_500_000L, 10_000_000L).toInt()
         }
     }
 }

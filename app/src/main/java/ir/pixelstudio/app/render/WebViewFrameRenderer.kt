@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -16,20 +17,28 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import ir.pixelstudio.app.core.PagePreparer
+import ir.pixelstudio.app.core.VideoStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
+import kotlin.math.abs
 
 /**
- * Renders the generated HTML page off-screen with a hardware-free WebView and draws it
- * into Bitmaps via View.draw(Canvas) (software equivalent of PixelCopy).
+ * Renders the generated HTML page off-screen with a software-layer WebView at the requested
+ * canvas size and draws it into Bitmaps via View.draw(Canvas). Pixel Art uses the logical canvas
+ * size; Motion Graphics uses the full output size.
+ *
+ * - The app owns the clock: PagePreparer disables the page's requestAnimationFrame before its scripts run.
+ * - window.__duration is validated against the project duration before any frame is drawn.
+ * - __seek JS exceptions and timeouts are surfaced as errors instead of producing stale frames.
+ * - Every frame waits for real paint (Choreographer frame callbacks) before capture.
  *
  * Security: JavaScript is enabled, but NO JavascriptInterface is registered, file/content
- * access is disabled, network loads are blocked, and all http(s) sub-resource requests
- * are refused. The page can only report status via console.log("PS:...").
+ * access is disabled, network loads are blocked, and all http(s) sub-resource requests are refused.
  */
 class WebViewFrameRenderer(private val activity: Activity) {
 
@@ -38,11 +47,23 @@ class WebViewFrameRenderer(private val activity: Activity) {
     private var pageReady = false
     private var lastConsoleError: String? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var viewWidth = 0
+    private var viewHeight = 0
 
-    suspend fun prepare(html: String, width: Int, height: Int, overlayJs: String = "") = withContext(Dispatchers.Main) {
+    suspend fun prepare(
+        html: String,
+        width: Int,
+        height: Int,
+        overlayJs: String = "",
+        expectedDurationSeconds: Double? = null,
+        style: VideoStyle = VideoStyle.PIXEL_ART,
+    ) = withContext(Dispatchers.Main) {
         release()
         pageReady = false
         lastConsoleError = null
+        viewWidth = width
+        viewHeight = height
+        val prepared = PagePreparer.prepare(html, injectEngine = true, style = style)
         val root = activity.findViewById<ViewGroup>(android.R.id.content)
         val decor = root.getChildAt(0) as? ViewGroup ?: root
         val wv = WebView(activity)
@@ -69,16 +90,6 @@ class WebViewFrameRenderer(private val activity: Activity) {
         wv.setBackgroundColor(0xFF000000.toInt())
         // Software layer so View.draw(Canvas) always captures the current page state.
         wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-        wv.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                val url = request?.url?.toString().orEmpty()
-                if (url.startsWith("data:") || url.startsWith("about:")) return null
-                // Never allow network sub-resources in the generated page.
-                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-            }
-
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
-        }
         wv.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
                 val msg = consoleMessage.message()
@@ -99,66 +110,73 @@ class WebViewFrameRenderer(private val activity: Activity) {
         container = decor
         webView = wv
 
-        val loaded = suspendCancellableCoroutine<Boolean> { cont ->
-            var done = false
-            wv.webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                    val url = request?.url?.toString().orEmpty()
-                    if (url.startsWith("data:") || url.startsWith("about:")) return null
-                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                }
+        val loaded = withTimeoutOrNull(20_000) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+                var done = false
+                wv.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        val url = request?.url?.toString().orEmpty()
+                        if (url.startsWith("data:") || url.startsWith("about:")) return null
+                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                    }
 
-                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
 
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    if (!done) {
-                        done = true
-                        cont.resume(true)
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        if (!done) {
+                            done = true
+                            if (cont.isActive) cont.resume(true)
+                        }
+                    }
+
+                    override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                        // Sub-resource errors are blocked by design; main page load errors are reported here.
+                        if (request?.url?.toString()?.startsWith("data:") == true || request?.url?.toString()?.startsWith("about:") == true) {
+                            lastConsoleError = error?.description?.toString()
+                        }
                     }
                 }
+                wv.loadDataWithBaseURL(null, prepared, "text/html", "UTF-8", null)
             }
-            wv.webChromeClient = object : WebChromeClient() {
-                override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
-                    val msg = consoleMessage.message()
-                    if (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                        lastConsoleError = msg
-                        Log.w(TAG, "page console error: $msg")
-                    }
-                    return true
-                }
-            }
-            wv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-        }
-        if (!loaded) error("بارگذاری صفحه در WebView ناموفق بود.")
+        } ?: false
+        if (!loaded) error("بارگذاری صفحه در WebView ناموفق بود یا بیش از حد طول کشید.")
 
-        // Force the stage canvas to fill the viewport, pixelated, with no margins.
-        val css = "html,body{margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;width:100vw;height:100vh}" +
-            "canvas#stage{display:block!important;width:100vw!important;height:100vh!important;image-rendering:pixelated!important;image-rendering:crisp-edges!important}"
-        val styleJs = "javascript:(function(){var s=document.createElement('style');s.textContent=${jsString(css)};document.head.appendChild(s);return 'ok';})()"
-        evaluate(styleJs)
-
-        // Wait until the time contract is available.
-        val duration = withTimeout(10_000) {
-            var value = ""
-            var tries = 0
-            while (value.isEmpty() && tries < 80) {
-                value = evaluate("(function(){try{return (typeof window.__seek==='function'&&typeof window.__duration!=='undefined')?String(window.__duration):'';}catch(e){return '';}})()") ?: ""
-                if (value.isEmpty()) {
+        // Wait until the time contract is available and surface real JS errors.
+        var durationValue: Double? = null
+        var lastProbe = ""
+        val deadline = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < deadline) {
+            val probe = evaluateWithTimeout(PagePreparer.probeJs(), 2000).orEmpty()
+            lastProbe = probe
+            when {
+                probe.contains("MISSING_SEEK") || probe.contains("MISSING_DURATION") -> {
                     delayMain(100)
-                    tries++
                 }
+                probe.contains("BAD_DURATION") -> error("window.__duration در صفحه عدد مثبت نیست.")
+                probe.contains("ERR:") -> error("خطای صفحه هنگام بررسی قرارداد زمان: ${cleanEval(probe).removePrefix("ERR:")}")
+                probe.contains("OK:") -> {
+                    durationValue = cleanEval(probe).removePrefix("OK:").toDoubleOrNull()
+                    break
+                }
+                else -> delayMain(100)
             }
-            value
         }
-        if (duration.isBlank()) {
-            val err = lastConsoleError
-            error("صفحه آماده نشد: window.__seek یا window.__duration در دسترس نیست." + if (err != null) " (خطای صفحه: ${err.take(120)})" else "")
+        val duration = durationValue
+        if (duration == null) {
+            val detail = lastConsoleError?.take(160) ?: cleanEval(lastProbe).take(120)
+            error("صفحه آماده نشد: window.__seek یا window.__duration در دسترس نیست." + if (detail.isNotBlank()) " ($detail)" else "")
+        }
+        if (expectedDurationSeconds != null && abs(duration - expectedDurationSeconds) > 0.05) {
+            error(
+                "مدت انیمیشن (${fmt(duration)} ثانیه) با مدت پروژه (${fmt(expectedDurationSeconds)} ثانیه) یکی نیست. " +
+                    "کد را دوباره بسازید یا window.__duration را در بخش کد اصلاح کنید.",
+            )
         }
         // Inject the subtitle overlay (burn-in). It hooks window.__seek so it stays in sync with frames.
         if (overlayJs.isNotBlank()) {
-            evaluate(overlayJs)
-            val sub = evaluate("(function(){try{return window.__pixelStudioSubtitles?'ok':'missing';}catch(e){return 'err';}})()")
-            if (sub != "\"ok\"") {
+            evaluateWithTimeout(overlayJs, 4000)
+            val sub = evaluateWithTimeout("(function(){try{return window.__pixelStudioSubtitles?'ok':'missing';}catch(e){return 'err:'+e;}})()", 2000)
+            if (cleanEval(sub.orEmpty()) != "ok") {
                 Log.w(TAG, "subtitle overlay was not installed")
             }
         }
@@ -169,13 +187,17 @@ class WebViewFrameRenderer(private val activity: Activity) {
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun drawFrame(t: Double, target: Bitmap) = withContext(Dispatchers.Main) {
         val wv = webView ?: error("WebView آماده نیست.")
-        if (target.width != wv.width || target.height != wv.height) {
-            target.reconfigure(wv.width, wv.height, Bitmap.Config.ARGB_8888)
+        if (target.width != viewWidth || target.height != viewHeight) {
+            target.reconfigure(viewWidth, viewHeight, Bitmap.Config.ARGB_8888)
         }
-        val tStr = String.format(java.util.Locale.US, "%.5f", t)
-        evaluate("(function(){window.__seek($tStr);return 'ok';})()")
-        // Give the renderer one main-loop turn to flush paint commands.
-        delayMain(8)
+        val raw = evaluateWithTimeout(PagePreparer.seekJs(t), 3000)
+            ?: error("اجرای window.__seek در ثانیه ${fmt(t)} بیش از حد طول کشید (Timeout).")
+        val result = cleanEval(raw)
+        if (result.startsWith("ERR:")) {
+            error("خطای جاوااسکریپت در window.__seek (ثانیه ${fmt(t)}): ${result.removePrefix("ERR:").take(200)}")
+        }
+        // Wait for real paint: two animation frame callbacks.
+        waitForPaint()
         val canvas = Canvas(target)
         canvas.drawColor(0xFF000000.toInt())
         wv.draw(canvas)
@@ -195,6 +217,25 @@ class WebViewFrameRenderer(private val activity: Activity) {
         pageReady = false
     }
 
+    private suspend fun waitForPaint() {
+        withTimeoutOrNull(600) {
+            repeat(2) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    var resumed = false
+                    val cb = Choreographer.FrameCallback {
+                        if (!resumed) {
+                            resumed = true
+                            if (cont.isActive) cont.resume(Unit)
+                        }
+                    }
+                    Choreographer.getInstance().postFrameCallback(cb)
+                }
+            }
+        }
+        // One main-loop turn after paint so the software layer is flushed.
+        delayMain(2)
+    }
+
     private suspend fun evaluate(js: String): String? = suspendCancellableCoroutine { cont ->
         val wv = webView
         if (wv == null) {
@@ -206,26 +247,28 @@ class WebViewFrameRenderer(private val activity: Activity) {
         }
     }
 
+    private suspend fun evaluateWithTimeout(js: String, timeoutMs: Long): String? =
+        withTimeoutOrNull(timeoutMs) { evaluate(js) }
+
     private suspend fun delayMain(ms: Long) {
         suspendCancellableCoroutine<Unit> { cont ->
             mainHandler.postDelayed({ if (cont.isActive) cont.resume(Unit) }, ms)
         }
     }
 
-    private fun jsString(s: String): String {
-        val sb = StringBuilder("\"")
-        for (c in s) {
-            when (c) {
-                '\\' -> sb.append("\\\\")
-                '"' -> sb.append("\\\"")
-                '\n' -> sb.append("\\n")
-                '\r' -> sb.append("\\r")
-                else -> sb.append(c)
-            }
+    /** evaluateJavascript returns JSON: "OK" becomes "\"OK\"". Unquote it for checks. */
+    private fun cleanEval(value: String): String {
+        val v = value.trim()
+        if (v.length >= 2 && v.startsWith("\"") && v.endsWith("\"")) {
+            return v.substring(1, v.length - 1)
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+                .replace("\\n", "\n")
         }
-        sb.append("\"")
-        return sb.toString()
+        return v
     }
+
+    private fun fmt(v: Double): String = String.format(java.util.Locale.US, "%.2f", v)
 
     companion object {
         private const val TAG = "PixelRenderer"

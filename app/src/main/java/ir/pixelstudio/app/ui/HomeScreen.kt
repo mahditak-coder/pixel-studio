@@ -41,6 +41,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -60,7 +63,9 @@ import androidx.compose.ui.unit.dp
 import ir.pixelstudio.app.core.AspectRatio
 import ir.pixelstudio.app.core.Project
 import ir.pixelstudio.app.core.ProjectOps
+import ir.pixelstudio.app.core.ProjectTransfer
 import ir.pixelstudio.app.core.TopicSuggestions
+import ir.pixelstudio.app.render.ExportState
 
 /**
  * Home: project list (or a short empty state) and ONE composer at the bottom.
@@ -71,12 +76,41 @@ import ir.pixelstudio.app.core.TopicSuggestions
 fun HomeScreen(
     projects: List<Project>,
     modifier: Modifier = Modifier,
+    exportState: ExportState = ExportState.Idle,
+    activeExportProjectId: String? = null,
     onCreateProject: (topic: String, aspect: AspectRatio, duration: Int) -> Unit,
     onOpenProject: (Project) -> Unit,
     onRenameProject: (Project, String) -> Unit,
     onDuplicateProject: (Project) -> Unit,
     onDeleteProject: (Project) -> Unit,
+    onExportProjects: () -> String = { "" },
+    onImportProjects: (String) -> String = { "" },
 ) {
+    val context = LocalContext.current
+    var transferNotice by remember { mutableStateOf<String?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ProjectTransfer.MIME)) { uri ->
+        if (uri != null) {
+            transferNotice = try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(onExportProjects().toByteArray(Charsets.UTF_8))
+                } ?: error("empty")
+                "فایل پشتیبان پروژه‌ها ذخیره شد."
+            } catch (e: Exception) {
+                "ذخیره فایل پروژه‌ها ناموفق بود."
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            transferNotice = try {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: error("empty")
+                onImportProjects(raw)
+            } catch (e: Exception) {
+                "خواندن فایل پروژه‌ها ناموفق بود."
+            }
+        }
+    }
     var topic by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var aspect by remember { mutableStateOf(AspectRatio.TALL) }
@@ -99,11 +133,49 @@ fun HomeScreen(
     }
 
     Column(modifier.fillMaxSize()) {
-        Text(
-            text = "Pixel Studio",
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+        ) {
+            Text(
+                text = "Pixel Studio",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
+            )
+            var headerMenu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { headerMenu = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "پشتیبان پروژه‌ها")
+                }
+                DropdownMenu(expanded = headerMenu, onDismissRequest = { headerMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("خروجی گرفتن از پروژه‌ها") },
+                        onClick = {
+                            headerMenu = false
+                            exportLauncher.launch(ProjectTransfer.suggestedFileName(System.currentTimeMillis()))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("ورود پروژه‌ها") },
+                        onClick = {
+                            headerMenu = false
+                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                    )
+                }
+            }
+        }
+        transferNotice?.let { msg ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 20.dp, end = 12.dp, bottom = 4.dp),
+            ) {
+                MutedText(msg, Modifier.weight(1f))
+                TextButton(onClick = { transferNotice = null }) { Text("بستن") }
+            }
+        }
 
         if (projects.isEmpty()) {
             // Empty state: one clear action that focuses the single composer below.
@@ -122,7 +194,7 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     MutedText(
-                        text = "موضوع را بنویس یا یکی از پیشنهادها را بزن. هوش مصنوعی انیمیشن، روایت و زیرنویس فارسی را می‌سازد.",
+                        text = "موضوع را بنویس یا یکی از پیشنهادها را بزن. هوش مصنوعی انیمیشن، زیرنویس فارسی و موسیقی را می‌سازد.",
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
                     Spacer(Modifier.height(20.dp))
@@ -182,6 +254,12 @@ fun HomeScreen(
                             val p = visible[index]
                             ProjectCard(
                                 project = p,
+                                exportStatus = when {
+                                    activeExportProjectId != p.id -> null
+                                    exportState is ExportState.Running -> "در حال ساخت ویدیو… ${faInt(exportState.percent)}٪"
+                                    exportState is ExportState.Preparing -> exportState.message
+                                    else -> null
+                                },
                                 onOpen = { onOpenProject(p) },
                                 onRename = {
                                     renameTarget = p
@@ -437,6 +515,7 @@ private fun QuickSettingsSheet(
 @Composable
 private fun ProjectCard(
     project: Project,
+    exportStatus: String?,
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
@@ -468,8 +547,9 @@ private fun ProjectCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = when {
+                    text = exportStatus ?: when {
                         project.hasExport -> "آخرین خروجی: ${project.lastExportName}"
+                        project.hasScript -> "سناریو آماده بازبینی"
                         project.hasHtml -> "آماده ساخت ویدیو"
                         else -> "بدون انیمیشن"
                     },

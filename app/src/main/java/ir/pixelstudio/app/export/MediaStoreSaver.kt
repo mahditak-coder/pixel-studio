@@ -2,15 +2,15 @@ package ir.pixelstudio.app.export
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import ir.pixelstudio.app.core.OutputNaming
 import java.io.File
 import java.io.IOException
 
-/** Copies the finished MP4 into the public Movies/PixelStudio collection. */
+/** Saves the finished MP4, SRT and cover image into public MediaStore collections. */
 object MediaStoreSaver {
 
     fun save(context: Context, source: File, displayName: String): Uri {
@@ -61,8 +61,40 @@ object MediaStoreSaver {
         }
     }
 
+    /** Saves the cover image as JPEG in Pictures/PixelStudio. */
+    fun saveCover(context: Context, bitmap: Bitmap, displayName: String): Uri {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, OutputNaming.COVER_RELATIVE_PATH)
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = resolver.insert(collection, values)
+            ?: throw IOException("ساخت فایل کاور در گالری ناموفق بود (MediaStore).")
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) {
+                    throw IOException("فشرده‌سازی تصویر کاور ناموفق بود.")
+                }
+            } ?: throw IOException("باز کردن فایل کاور ناموفق بود.")
+            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+            return uri
+        } catch (e: Exception) {
+            try { resolver.delete(uri, null, null) } catch (_: Exception) {}
+            throw e
+        }
+    }
+
     fun displayPath(displayName: String): String {
         val base = Environment.DIRECTORY_MOVIES
+        return "$base/${OutputNaming.ALBUM_DIR}/$displayName"
+    }
+
+    fun coverDisplayPath(displayName: String): String {
+        val base = Environment.DIRECTORY_PICTURES
         return "$base/${OutputNaming.ALBUM_DIR}/$displayName"
     }
 }

@@ -1,5 +1,8 @@
 package ir.pixelstudio.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,42 +10,40 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import ir.pixelstudio.app.core.LlmClient
-import ir.pixelstudio.app.core.ProjectStore
-import ir.pixelstudio.app.render.ExportManager
-import ir.pixelstudio.app.security.SecretStore
-import ir.pixelstudio.app.security.SettingsStore
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import ir.pixelstudio.app.ui.AppRoot
 import ir.pixelstudio.app.ui.PixelStudioTheme
-import java.io.File
 
 class MainActivity : ComponentActivity() {
-    private lateinit var projectStore: ProjectStore
-    private lateinit var secretStore: SecretStore
-    private lateinit var settingsStore: SettingsStore
-    private lateinit var llmClient: LlmClient
-    private lateinit var exportManager: ExportManager
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        projectStore = ProjectStore(File(filesDir, "projects"))
-        secretStore = SecretStore(this)
-        settingsStore = SettingsStore(this)
-        llmClient = LlmClient()
-        exportManager = ExportManager(this)
+        val app = application as PixelStudioApp
+        app.exportManager.attach(this)
+        requestNotificationPermissionIfNeeded()
 
         setContent {
             PixelStudioTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     AppRoot(
-                        projectStore = projectStore,
-                        secretStore = secretStore,
-                        settingsStore = settingsStore,
-                        llmClient = llmClient,
-                        exportManager = exportManager,
+                        repository = app.repository,
+                        secretStore = app.secretStore,
+                        settingsStore = app.settingsStore,
+                        llmClient = app.llmClient,
+                        exportManager = app.exportManager,
+                        generationManager = app.generationManager,
                     )
                 }
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 41)
             }
         }
     }
