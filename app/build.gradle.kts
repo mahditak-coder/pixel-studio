@@ -24,8 +24,8 @@ android {
         applicationId = "ir.pixelstudio.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.0"
+        versionCode = 5
+        versionName = "2.1.0"
     }
 
     signingConfigs {
@@ -81,11 +81,6 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
-    androidResources {
-        // sherpa-onnx reads asset models with AAsset_getBuffer, which only works for
-        // uncompressed assets. Keep the bundled voice model and its tokens uncompressed.
-        noCompress += listOf("onnx", "txt")
-    }
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -114,10 +109,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-
-    // sherpa-onnx 2.0.4 Android runtime (Apache-2.0). k2-fsa publishes it only as a GitHub
-    // release asset, not on Maven Central, so the AAR is kept in app/libs/.
-    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

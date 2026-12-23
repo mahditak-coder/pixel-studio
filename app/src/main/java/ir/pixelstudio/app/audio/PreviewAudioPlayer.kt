@@ -4,9 +4,8 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import ir.pixelstudio.app.core.AudioMixdown
-import ir.pixelstudio.app.core.CueTiming
 import ir.pixelstudio.app.core.MusicSfx
-import ir.pixelstudio.app.core.PcmClip
+import ir.pixelstudio.app.core.VideoStyle
 import ir.pixelstudio.app.core.WavAudio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,8 +18,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 
 /**
- * Plays the preview audio (narration + ducked music + SFX, same mixdown as export) from the
- * current preview time. Uses AudioTrack on-device; device playback is UNVERIFIED on a real phone.
+ * Plays the preview audio (music + SFX, same mixdown as export) from the current preview time.
+ * Uses AudioTrack on-device; device playback cannot be verified on a JVM host.
  */
 class PreviewAudioPlayer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -33,29 +32,29 @@ class PreviewAudioPlayer {
     fun play(
         fromSeconds: Double,
         durationSeconds: Int,
-        clips: List<PcmClip>,
-        timings: List<CueTiming>,
         musicEnabled: Boolean,
         sfxEnabled: Boolean,
         musicVolume: Float,
+        style: VideoStyle = VideoStyle.PIXEL_ART,
+        sceneStartsMs: List<Int> = emptyList(),
     ) {
         stop()
-        if (clips.isEmpty() || timings.isEmpty()) return
+        if (!musicEnabled && !sfxEnabled) return
         job = scope.launch {
             try {
                 val sampleRate = MusicSfx.SAMPLE_RATE
                 val pcm = AudioMixdown.build(
-                    clips = clips,
-                    timings = timings,
                     totalMs = durationSeconds * 1000,
                     musicEnabled = musicEnabled,
                     sfxEnabled = sfxEnabled,
                     musicVolume = musicVolume,
                     sampleRate = sampleRate,
                     normalize = true,
+                    style = style,
+                    sceneStartsMs = sceneStartsMs,
                 )
                 val startSample = (fromSeconds * sampleRate).toInt().coerceIn(0, pcm.size)
-                stream(pcm, sampleRate, startSample)
+                if (pcm.isNotEmpty()) stream(pcm, sampleRate, startSample)
             } catch (e: CancellationException) {
                 releaseTrack()
             } catch (e: Throwable) {
@@ -64,7 +63,7 @@ class PreviewAudioPlayer {
         }
     }
 
-    /** Plays a decoded mono 16-bit WAV clip (used for voice samples). */
+    /** Plays a decoded mono 16-bit WAV clip. */
     fun playWav(wav: WavAudio) {
         stop()
         if (wav.samples.isEmpty() || wav.sampleRate <= 0) return

@@ -259,7 +259,7 @@ class LlmClientTest {
         assertTrue(r.toString(), r is LlmResult.Success)
         val plan = (r as LlmResult.Success).value
         assertEquals(2, plan.scenes.size)
-        assertTrue(plan.hasUncertainClaims)
+        assertTrue(plan.scenes.flatMap { it.claims }.any { it.uncertain })
         assertEquals("#آتشفشان", plan.hashtags.first())
         server.takeRequest()
         assertTrue(server.takeRequest().body.readUtf8().contains("failed these checks"))
@@ -273,7 +273,7 @@ class LlmClientTest {
         val cfg = LlmConfig(Provider.GROQ, "k", "m", baseUrl())
         val r = client.regenerateScene(cfg, plan, 0, 30, "کوتاه‌تر")
         assertTrue(r is LlmResult.Success)
-        assertTrue((r as LlmResult.Success).value.narration.contains("فشار"))
+        assertTrue((r as LlmResult.Success).value.subtitle.contains("فشار"))
         assertTrue(server.takeRequest().body.readUtf8().contains("کوتاه‌تر"))
     }
 

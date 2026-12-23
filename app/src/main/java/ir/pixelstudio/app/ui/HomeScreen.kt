@@ -194,7 +194,7 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     MutedText(
-                        text = "موضوع را بنویس یا یکی از پیشنهادها را بزن. هوش مصنوعی انیمیشن، روایت و زیرنویس فارسی را می‌سازد.",
+                        text = "موضوع را بنویس یا یکی از پیشنهادها را بزن. هوش مصنوعی انیمیشن، زیرنویس فارسی و موسیقی را می‌سازد.",
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
                     Spacer(Modifier.height(20.dp))

@@ -18,7 +18,7 @@ class PipelineCoreTest {
     // --- Script validation ---
 
     private fun scene(n: String, visual: String = "Pixel art scene") = ScriptScene(
-        narration = n,
+        subtitle = n,
         visual = visual,
         factCheck = "شناخته‌شده است.",
         claims = listOf(ScriptClaim("ادعا", uncertain = false)),
@@ -35,72 +35,139 @@ class PipelineCoreTest {
             hashtags = listOf("#آتشفشان", "#علوم"),
         )
         val r = ScriptValidator.parse("```json\n${json(plan)}\n```")
-        assertTrue(r.toString(), r.isSuccess)
-        assertEquals(plan.scenes, r.getOrThrow().scenes)
-        assertEquals("آتشفشان", r.getOrThrow().title)
+        assertNotNull(r)
+        assertEquals(plan.scenes, r!!.scenes)
+        assertEquals("آتشفشان", r.title)
+        assertEquals(emptyList<String>(), ScriptValidator.validate(r))
     }
 
     @Test
-    fun scriptValidator_rejectsTooFewScenesBlankFieldsAndLatinNarration() {
-        val one = ScriptPlan(scenes = listOf(scene("فقط یک صحنه")))
-        assertTrue(ScriptValidator.parse(json(one)).isFailure)
-        val blank = ScriptPlan(scenes = listOf(scene(" "), scene("دوم")))
-        val blankErr = ScriptValidator.parse(json(blank)).exceptionOrNull()!!.message!!
-        assertTrue(blankErr.contains("خالی"))
-        val latin = ScriptPlan(scenes = listOf(scene("This is English text"), scene("دوم")))
-        assertTrue(ScriptValidator.parse(json(latin)).exceptionOrNull()!!.message!!.contains("فارسی"))
-        val badTag = ScriptPlan(scenes = listOf(scene("اول"), scene("دوم")), hashtags = listOf("بدون_هش"))
-        assertTrue(ScriptValidator.parse(json(badTag)).exceptionOrNull()!!.message!!.contains("هش"))
-        val notJson = ScriptValidator.parse("no json here")
-        assertTrue(notJson.isFailure)
+    fun scriptValidator_parseReturnsEmptyPlanForNonJson() {
+        for (junk in listOf("no json here", "")) {
+            assertNull(ScriptValidator.parse(junk))
+            assertNull(ScriptValidator.decode(junk))
+        }
+        val empty = ScriptValidator.parse("{}")
+        assertNotNull(empty)
+        assertTrue(empty!!.scenes.isEmpty())
+        assertTrue(ScriptValidator.validate(empty).isNotEmpty())
+        assertNull(ScriptValidator.decode("{}"))
+    }
+
+    @Test
+    fun scriptValidator_trimsAndFiltersEmptyHashtags() {
+        val raw = """{"title":"  عنوان  ","hashtags":[" #اول ","","#دوم"],"scenes":[{"subtitle":" اول ","visual":" v "},{"subtitle":"دوم","visual":"v"}]}"""
+        val plan = ScriptValidator.parse(raw)!!
+        assertEquals("عنوان", plan.title)
+        assertEquals(listOf("#اول", "#دوم"), plan.hashtags)
+        assertEquals("اول", plan.scenes[0].subtitle)
+        assertEquals("v", plan.scenes[0].visual)
+    }
+
+    @Test
+    fun scriptValidator_mapsLegacyNarrationToSubtitle() {
+        val raw = """{"title":"قدیمی","scenes":[{"narration":"جمله اول","visual":"v1"},{"narration":"جمله دوم","visual":"v2"}]}"""
+        val plan = ScriptValidator.parse(raw)!!
+        assertEquals("جمله اول", plan.scenes[0].subtitle)
+        assertEquals("جمله دوم", plan.scenes[1].subtitle)
+        assertEquals(listOf("جمله اول", "جمله دوم"), plan.allSubtitles)
+    }
+
+    @Test
+    fun scriptValidator_validateReportsTooFewTooManyBlankAndTooLong() {
+        val one = ScriptPlan(title = "ت", scenes = listOf(scene("فقط یک صحنه")))
+        assertTrue(ScriptValidator.validate(one).any { it.contains("حداقل") })
+
+        val tooMany = ScriptPlan(title = "ت", scenes = List(ScriptValidator.MAX_SCENES + 1) { scene("صحنه $it") })
+        assertTrue(ScriptValidator.validate(tooMany).any { it.contains("بیشتر") })
+
+        val blank = ScriptPlan(title = "ت", scenes = listOf(scene(" "), scene("دوم")))
+        assertTrue(ScriptValidator.validate(blank).any { it.contains("خالی") })
+
+        val blankTitle = ScriptPlan(title = " ", scenes = listOf(scene("اول"), scene("دوم")))
+        assertTrue(ScriptValidator.validate(blankTitle).any { it.contains("عنوان") })
+
+        val blankVisual = ScriptPlan(title = "ت", scenes = listOf(scene("اول", " "), scene("دوم")))
+        assertTrue(ScriptValidator.validate(blankVisual).any { it.contains("تصویر") })
+
+        val longText = ScriptPlan(title = "ت", scenes = listOf(scene("ا".repeat(161)), scene("دوم")))
+        assertTrue(ScriptValidator.validate(longText).any { it.contains("طولانی") })
+
+        val ok = ScriptPlan(title = "ت", scenes = listOf(scene("اول"), scene("دوم")))
+        assertEquals(emptyList<String>(), ScriptValidator.validate(ok))
     }
 
     @Test
     fun scriptValidator_flagsUncertainClaims() {
         val plan = ScriptPlan(
+            title = "ت",
             scenes = listOf(
                 scene("اول"),
                 ScriptScene("دوم", "visual", factCheck = "", claims = listOf(ScriptClaim("x", uncertain = true, note = "بررسی شود"))),
             ),
         )
-        assertTrue(plan.hasUncertainClaims)
-        assertFalse(ScriptPlan(scenes = listOf(scene("اول"), scene("دوم"))).hasUncertainClaims)
+        assertTrue(plan.scenes.flatMap { it.claims }.any { it.uncertain })
+        assertFalse(ScriptPlan(title = "ت", scenes = listOf(scene("اول"), scene("دوم"))).scenes.flatMap { it.claims }.any { it.uncertain })
     }
 
     @Test
     fun parseScene_handlesSingleSceneAndRejectsBadOnes() {
-        val ok = ScriptValidator.parseScene("""{"narration":"یک جمله فارسی کوتاه.","visual":"A pixel volcano","factCheck":"ok","claims":[]}""")
-        assertTrue(ok.isSuccess)
-        assertEquals("A pixel volcano", ok.getOrThrow().visual)
-        assertTrue(ScriptValidator.parseScene("""{"narration":"","visual":"x"}""").isFailure)
-        assertTrue(ScriptValidator.parseScene("not json").isFailure)
+        val ok = ScriptValidator.parseScene("""{"subtitle":"یک جمله فارسی کوتاه.","visual":"A pixel volcano","factCheck":"ok","claims":[]}""")
+        assertNotNull(ok)
+        assertEquals("A pixel volcano", ok!!.visual)
+        assertEquals("یک جمله فارسی کوتاه.", ok.subtitle)
+        val legacy = ScriptValidator.parseScene("""{"narration":"از فیلد قدیمی","visual":"v"}""")
+        assertNotNull(legacy)
+        assertEquals("از فیلد قدیمی", legacy!!.subtitle)
+        val blank = ScriptValidator.parseScene("""{"subtitle":"","visual":"x"}""")
+        assertNotNull(blank)
+        assertTrue(ScriptValidator.validateScene(blank!!).isNotEmpty())
+        assertNull(ScriptValidator.parseScene("not json"))
     }
 
     @Test
-    fun metadataBuilder_usesPlanAndAddsGenericTags() {
+    fun scriptValidator_encodeDecodeRoundTrip() {
+        val plan = ScriptPlan(title = "عنوان", scenes = listOf(scene("اول"), scene("دوم")), hashtags = listOf("#تگ"))
+        assertEquals(plan, ScriptValidator.decode(ScriptValidator.encode(plan)))
+        assertNull(ScriptValidator.decode(""))
+        assertNull(ScriptValidator.decode("{}"))
+        assertNull(ScriptValidator.decode("not json"))
+    }
+
+    @Test
+    fun metadataBuilder_usesPlanAndAddsStyleTags() {
         val plan = ScriptPlan(
             title = "سیاه‌چاله",
             description = "توضیح ویدیو",
             hashtags = listOf("#فضا", "سیاه چاله"),
             scenes = listOf(scene("اول"), scene("دوم")),
         )
-        val meta = MetadataBuilder.build("عنوان پروژه", plan, "سیاه‌چاله چیست")
+        val meta = MetadataBuilder.build(plan, VideoStyle.PIXEL_ART)
         assertEquals("سیاه‌چاله", meta.title)
-        assertEquals("توضیح ویدیو", meta.description)
+        assertTrue(meta.description.contains("اول"))
+        assertTrue(meta.description.contains("دوم"))
         assertTrue(meta.hashtags.contains("#فضا"))
         assertTrue(meta.hashtags.contains("#سیاه_چاله"))
         assertTrue(meta.hashtags.contains("#پیکسل_آرت"))
-        assertTrue(meta.descriptionWithHashtags().contains("#پیکسل_آرت"))
-        val fallback = MetadataBuilder.build("پروژه من", null, "چرخه آب")
-        assertEquals("پروژه من", fallback.title)
-        assertTrue(fallback.description.contains("چرخه آب"))
+        assertTrue(meta.hashtags.contains("#آموزش_علمی"))
+        assertTrue(meta.hashtags.contains("#ویدیو_کوتاه"))
+        assertTrue(meta.description.contains("#پیکسل_آرت"))
+        assertEquals(1.0, meta.coverTimeSeconds, 0.0)
+
+        val motion = MetadataBuilder.build(plan, VideoStyle.MOTION_GRAPHICS)
+        assertTrue(motion.hashtags.contains("#موشن_گرافیک"))
+        assertFalse(motion.hashtags.contains("#پیکسل_آرت"))
+        assertTrue(motion.description.contains("#موشن_گرافیک"))
+
+        val fallback = MetadataBuilder.build(ScriptPlan(title = " ", scenes = listOf(scene("اول"))))
+        assertEquals("ویدیوی آموزشی", fallback.title)
         assertTrue(fallback.coverTimeSeconds > 0.0)
     }
 
     // --- PagePreparer ---
 
     @Test
-    fun pagePreparer_injectsEngineAndClockGuardBeforeFirstScript() {
+    fun pagePreparer_injectsPixelEngineAndClockGuardBeforeFirstScript() {
         val html = ContractValidatorTest.VALID_HTML
         val prepared = PagePreparer.prepare(html)
         val guardIndex = prepared.indexOf(PagePreparer.HARNESS_ID)
@@ -108,7 +175,8 @@ class PipelineCoreTest {
         assertTrue(guardIndex in 1 until userScriptIndex)
         assertTrue(prepared.contains("window.PX = PX"))
         assertTrue(prepared.contains("window.requestAnimationFrame = noop"))
-        assertTrue(prepared.contains("canvas#stage"))
+        assertTrue(prepared.contains("ps-base-style"))
+        assertTrue(prepared.contains("image-rendering:pixelated"))
         // Idempotent.
         assertEquals(prepared, PagePreparer.prepare(prepared))
         // Engine is not injected when the page already defines window.PX.
@@ -116,6 +184,27 @@ class PipelineCoreTest {
         val preparedOwn = PagePreparer.prepare(own)
         assertFalse(preparedOwn.contains("var PALETTES = {"))
         assertTrue(preparedOwn.contains("window.requestAnimationFrame = noop"))
+    }
+
+    @Test
+    fun pagePreparer_injectsMotionEngineForMotionStyle() {
+        val html = ContractValidatorTest.VALID_HTML
+        val prepared = PagePreparer.prepare(html, style = VideoStyle.MOTION_GRAPHICS)
+        val guardIndex = prepared.indexOf(PagePreparer.HARNESS_ID)
+        val userScriptIndex = prepared.indexOf("window.__duration")
+        assertTrue(guardIndex in 1 until userScriptIndex)
+        assertTrue(prepared.contains("window.PS = PS"))
+        assertFalse(prepared.contains("window.PX = PX"))
+        assertTrue(prepared.contains("window.requestAnimationFrame = noop"))
+        assertTrue(prepared.contains("text-rendering:geometricPrecision"))
+        assertFalse(prepared.contains("image-rendering:pixelated!important"))
+        // Engine is not injected when the page already defines window.PS.
+        val own = html.replace("<script>", "<script>window.PS = {};</script><script>")
+        val preparedOwn = PagePreparer.prepare(own, style = VideoStyle.MOTION_GRAPHICS)
+        assertFalse(preparedOwn.contains("window.PS = PS"))
+        // Style CSS differs between the two styles.
+        assertTrue(PagePreparer.baseCss(VideoStyle.PIXEL_ART).contains("image-rendering:pixelated"))
+        assertFalse(PagePreparer.baseCss(VideoStyle.PIXEL_ART) == PagePreparer.baseCss(VideoStyle.MOTION_GRAPHICS))
     }
 
     @Test
@@ -224,18 +313,25 @@ class PipelineCoreTest {
             emptySet(), 1,
         )
         assertTrue(future.message.contains("جدیدتر"))
+        assertEquals(ProjectTransfer.TOO_NEW_MESSAGE, future.message)
     }
 
     @Test
     fun transfer_preservesScriptAndTimings() {
         val plan = ScriptPlan(title = "ت", scenes = listOf(scene("اول"), scene("دوم")))
+        val timings = ScriptValidator.encodeTimings(
+            listOf(
+                SceneTiming(0, "اول", "Pixel art scene", 0, 1000),
+                SceneTiming(1, "دوم", "Pixel art scene", 1000, 2000),
+            ),
+        )
         val p = Project(
             id = "s",
             title = "ت",
             topic = "موضوع",
             html = "",
             scriptJson = ScriptValidator.encode(plan),
-            timingsJson = "[{\"index\":0,\"text\":\"اول\",\"startMs\":0,\"endMs\":1000,\"audioDurationMs\":1000}]",
+            timingsJson = timings,
             subtitleStyle = "pixel",
             musicEnabled = false,
             createdAt = 1,
@@ -244,9 +340,14 @@ class PipelineCoreTest {
         val raw = ProjectTransfer.exportJson(listOf(p), 2)
         val imported = ProjectTransfer.importJson(raw, emptySet(), 3).projects.single()
         assertNotNull(imported.script)
-        assertEquals("اول", imported.script!!.scenes[0].narration)
+        assertEquals("اول", imported.script!!.scenes[0].subtitle)
+        assertEquals("دوم", imported.script!!.scenes[1].subtitle)
         assertTrue(imported.hasScript)
-        assertEquals("pixel", imported.subtitleStyle)
+        assertEquals(2, imported.timings.size)
+        assertEquals(1000, imported.timings[1].startMs)
+        assertEquals(2000, imported.timings[1].endMs)
+        assertEquals("bar", imported.subtitleStyle)
         assertFalse(imported.musicEnabled)
+        assertEquals(SubtitleStyle.BAR, imported.subtitleSettings.style)
     }
 }

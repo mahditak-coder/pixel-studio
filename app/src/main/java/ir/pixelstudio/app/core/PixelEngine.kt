@@ -1,7 +1,5 @@
 package ir.pixelstudio.app.core
 
-import java.util.Base64
-
 /**
  * The tested pixel engine injected into every generated page before its own script.
  * It gives the model ready-made sprites, palettes, backgrounds, particles, transitions and a camera,
@@ -280,15 +278,4 @@ PX.lerp(a, b, t), PX.clamp(v, a, b), PX.ease(t), PX.rand(seed, i).
 
     /** Returns the engine JS with no markers. */
     fun source(): String = TEMPLATE
-
-    private fun base64Woff2(assetLoader: (String) -> ByteArray?): String? {
-        val bytes = assetLoader("noqte.woff2") ?: return null
-        return Base64.getEncoder().encodeToString(bytes)
-    }
-
-    /** CSS @font-face and subtitle style variants. No letter-spacing: Persian letters stay joined. */
-    fun fontFaceCss(noqteWoff2Base64: String?, family: String = "PSNoqte"): String {
-        if (noqteWoff2Base64.isNullOrBlank()) return ""
-        return "@font-face{font-family:'$family';src:url(data:font/woff2;base64,$noqteWoff2Base64) format('woff2');font-display:block;}"
-    }
 }

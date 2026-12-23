@@ -77,9 +77,10 @@ class LlmClient(
         plan: ScriptPlan? = null,
         timings: List<SceneTiming>? = null,
         expectedDurationSeconds: Double = durationSeconds.toDouble(),
+        style: VideoStyle = VideoStyle.PIXEL_ART,
     ): LlmResult<GenerationOutcome> = withContext(Dispatchers.IO) {
-        val system = PromptBuilder.systemPrompt(aspect, durationSeconds, hasMeasuredTimings = !timings.isNullOrEmpty())
-        val user = PromptBuilder.userPrompt(topic, aspect, durationSeconds, plan, timings)
+        val system = PromptBuilder.systemPrompt(aspect, durationSeconds, style)
+        val user = PromptBuilder.userPrompt(topic, aspect, durationSeconds, plan, timings, style)
         val first = completeWithBudget(config, system, user, config.maxOutputTokens.coerceAtLeast(MIN_OUTPUT_TOKENS))
         val completion = when (first) {
             is LlmResult.Failure -> return@withContext first
@@ -92,7 +93,7 @@ class LlmClient(
         var raw = completion.text
         var html = firstHtml
         var truncated = completion.truncated
-        var check = ContractValidator.validate(html, expectedDurationSeconds)
+        var check = ContractValidator.validate(html, expectedDurationSeconds, style)
         var rounds = 0
         while (!check.valid && rounds < MAX_REPAIR_ROUNDS) {
             rounds++
@@ -107,7 +108,7 @@ class LlmClient(
             truncated = repairedValue.truncated
             check = ContractValidator.validate(html, expectedDurationSeconds)
         }
-        LlmResult.Success(
+        return@withContext LlmResult.Success(
             GenerationOutcome(
                 html = html,
                 raw = raw,
@@ -124,9 +125,10 @@ class LlmClient(
         topic: String,
         aspect: AspectRatio,
         durationSeconds: Int,
+        style: VideoStyle = VideoStyle.PIXEL_ART,
     ): LlmResult<ScriptPlan> = withContext(Dispatchers.IO) {
-        val system = PromptBuilder.scriptSystemPrompt()
-        val user = PromptBuilder.scriptUserPrompt(topic, aspect, durationSeconds)
+        val system = PromptBuilder.scriptSystemPrompt(style)
+        val user = PromptBuilder.scriptUserPrompt(topic, aspect, durationSeconds, style)
         var lastErrors = ""
         var raw = ""
         for (round in 0..MAX_REPAIR_ROUNDS) {
@@ -136,8 +138,13 @@ class LlmClient(
                 is LlmResult.Success -> {
                     raw = res.value.text
                     val parsed = ScriptValidator.parse(raw)
-                    if (parsed.isSuccess) return@withContext LlmResult.Success(parsed.getOrThrow())
-                    lastErrors = parsed.exceptionOrNull()?.message ?: "ساختار سناریو نامعتبر است."
+                    if (parsed != null) {
+                        val errors = ScriptValidator.validate(parsed)
+                        if (errors.isEmpty()) return@withContext LlmResult.Success(parsed)
+                        lastErrors = errors.joinToString("\n")
+                    } else {
+                        lastErrors = "ساختار سناریو نامعتبر است."
+                    }
                 }
             }
         }
@@ -150,9 +157,10 @@ class LlmClient(
         index: Int,
         durationSeconds: Int,
         instruction: String = "",
+        style: VideoStyle = VideoStyle.PIXEL_ART,
     ): LlmResult<ScriptScene> = withContext(Dispatchers.IO) {
-        val system = PromptBuilder.scriptSystemPrompt()
-        val user = PromptBuilder.sceneRegeneratePrompt(plan, index, durationSeconds, instruction)
+        val system = PromptBuilder.scriptSystemPrompt(style)
+        val user = PromptBuilder.sceneRegeneratePrompt(plan, index, durationSeconds, instruction, style)
         var raw = ""
         var lastErrors = ""
         for (round in 0..1) {
@@ -162,8 +170,13 @@ class LlmClient(
                 is LlmResult.Success -> {
                     raw = res.value.text
                     val parsed = ScriptValidator.parseScene(raw)
-                    if (parsed.isSuccess) return@withContext LlmResult.Success(parsed.getOrThrow())
-                    lastErrors = parsed.exceptionOrNull()?.message ?: "ساختار صحنه نامعتبر است."
+                    if (parsed != null) {
+                        val errors = ScriptValidator.validateScene(parsed)
+                        if (errors.isEmpty()) return@withContext LlmResult.Success(parsed)
+                        lastErrors = errors.joinToString("\n")
+                    } else {
+                        lastErrors = "ساختار صحنه نامعتبر است."
+                    }
                 }
             }
         }

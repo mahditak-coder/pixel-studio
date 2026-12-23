@@ -18,6 +18,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import ir.pixelstudio.app.core.PagePreparer
+import ir.pixelstudio.app.core.VideoStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -27,8 +28,9 @@ import kotlin.coroutines.resume
 import kotlin.math.abs
 
 /**
- * Renders the generated HTML page off-screen with a software-layer WebView at the logical canvas
- * size and draws it into Bitmaps via View.draw(Canvas).
+ * Renders the generated HTML page off-screen with a software-layer WebView at the requested
+ * canvas size and draws it into Bitmaps via View.draw(Canvas). Pixel Art uses the logical canvas
+ * size; Motion Graphics uses the full output size.
  *
  * - The app owns the clock: PagePreparer disables the page's requestAnimationFrame before its scripts run.
  * - window.__duration is validated against the project duration before any frame is drawn.
@@ -54,13 +56,14 @@ class WebViewFrameRenderer(private val activity: Activity) {
         height: Int,
         overlayJs: String = "",
         expectedDurationSeconds: Double? = null,
+        style: VideoStyle = VideoStyle.PIXEL_ART,
     ) = withContext(Dispatchers.Main) {
         release()
         pageReady = false
         lastConsoleError = null
         viewWidth = width
         viewHeight = height
-        val prepared = PagePreparer.prepare(html)
+        val prepared = PagePreparer.prepare(html, injectEngine = true, style = style)
         val root = activity.findViewById<ViewGroup>(android.R.id.content)
         val decor = root.getChildAt(0) as? ViewGroup ?: root
         val wv = WebView(activity)

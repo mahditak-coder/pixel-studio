@@ -9,7 +9,7 @@ import java.util.UUID
 @Serializable
 data class ProjectBundle(
     val format: String = "pixel-studio-projects",
-    val version: Int = 2,
+    val version: Int = ProjectMigration.CURRENT_VERSION,
     val exportedAt: Long = 0L,
     val projects: List<Project> = emptyList(),
 )
@@ -22,22 +22,33 @@ data class ImportResult(
 /** Export/import of all projects as one portable JSON file. Pure Kotlin, JVM tested. */
 object ProjectTransfer {
     const val MIME = "application/json"
+    const val TOO_NEW_MESSAGE = "این فایل با نسخه جدیدتری از برنامه ساخته شده و در این نسخه باز نمی‌شود."
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
 
     fun exportJson(projects: List<Project>, now: Long): String =
         json.encodeToString(ProjectBundle(exportedAt = now, projects = projects))
 
     fun importJson(raw: String, existingIds: Set<String>, now: Long, newId: () -> String = { UUID.randomUUID().toString() }): ImportResult {
+        // Old bundles (version 1/2) are upgraded before decoding.
+        val migrationVersion = ProjectMigration.versionOf(raw)
+        if (migrationVersion > ProjectMigration.CURRENT_VERSION) {
+            return ImportResult(emptyList(), TOO_NEW_MESSAGE)
+        }
+        val migrated = try {
+            ProjectMigration.migrate(raw)
+        } catch (e: Exception) {
+            raw
+        }
         val bundle = try {
-            json.decodeFromString(ProjectBundle.serializer(), raw)
+            json.decodeFromString(ProjectBundle.serializer(), migrated)
         } catch (e: Exception) {
             return ImportResult(emptyList(), "فایل پروژه‌ها خوانده نشد: ساختار JSON معتبر نیست.")
         }
         if (bundle.format != "pixel-studio-projects") {
             return ImportResult(emptyList(), "این فایل، فایل پشتیبان پروژه‌های Pixel Studio نیست.")
         }
-        if (bundle.version > 2) {
-            return ImportResult(emptyList(), "این فایل با نسخه جدیدتری از برنامه ساخته شده و در این نسخه باز نمی‌شود.")
+        if (bundle.version > ProjectMigration.CURRENT_VERSION) {
+            return ImportResult(emptyList(), TOO_NEW_MESSAGE)
         }
         val used = existingIds.toMutableSet()
         val imported = ArrayList<Project>()
@@ -57,11 +68,16 @@ object ProjectTransfer {
                 topic = p.topic.trim(),
                 aspectId = aspect,
                 durationSeconds = p.durationSeconds.coerceIn(10, 60),
-                speechRate = p.speechRate.coerceIn(0.8f, 1.4f),
+                style = VideoStyle.fromId(p.style).id,
                 musicVolume = p.musicVolume.coerceIn(0f, 1f),
                 subtitleStyle = SubtitleStyle.fromId(p.subtitleStyle).id,
+                subtitleSize = SubtitleSize.fromId(p.subtitleSize).id,
+                subtitlePosition = SubtitlePosition.fromId(p.subtitlePosition).id,
+                subtitleBgOpacity = p.subtitleBgOpacity.coerceIn(0f, 0.95f),
                 lastExportName = "",
                 lastExportAt = 0L,
+                lastExportUri = "",
+                lastExportDisplayPath = "",
                 createdAt = now,
                 updatedAt = now,
             )

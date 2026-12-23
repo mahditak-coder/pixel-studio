@@ -2,7 +2,7 @@ package ir.pixelstudio.app.core
 
 /**
  * Shared page preparation for preview and export. Both paths inject the exact same head script
- * (pixel engine + app-owned clock guard) so the preview matches the exported frames.
+ * (style engine + app-owned clock guard) so the preview matches the exported frames.
  */
 object PagePreparer {
     const val HARNESS_ID = "ps-harness"
@@ -21,27 +21,45 @@ object PagePreparer {
 })();
 // </clock-guard-js>"""
 
-    val BASE_CSS: String =
+    private const val COMMON_CSS =
         "html,body{margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;width:100vw;height:100vh}" +
-            "canvas#stage{display:block!important;width:100vw!important;height:100vh!important;image-rendering:pixelated!important;image-rendering:crisp-edges!important}"
+            "canvas#stage{display:block!important;width:100vw!important;height:100vh!important}"
+
+    private const val PIXEL_CSS = "canvas#stage{image-rendering:pixelated!important;image-rendering:crisp-edges!important}"
+
+    private const val MOTION_CSS = "canvas#stage{-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}"
+
+    /** Base CSS for the style: crisp pixels for Pixel Art, smooth edges for Motion Graphics. */
+    fun baseCss(style: VideoStyle = VideoStyle.PIXEL_ART): String = when (style) {
+        VideoStyle.PIXEL_ART -> COMMON_CSS + PIXEL_CSS
+        VideoStyle.MOTION_GRAPHICS -> COMMON_CSS + MOTION_CSS
+    }
 
     /**
-     * Inserts the pixel engine and the clock guard before the page's first script, and adds a
-     * base style tag so the canvas fills the viewport with crisp pixels.
+     * Inserts the engine of the chosen style and the clock guard before the page's first script,
+     * and adds a base style tag so the canvas fills the viewport.
      */
-    fun prepare(html: String, injectEngine: Boolean = true): String {
+    fun prepare(html: String, injectEngine: Boolean = true, style: VideoStyle = VideoStyle.PIXEL_ART): String {
         if (html.contains("id=\"$HARNESS_ID\"") || html.contains("id='$HARNESS_ID'")) return html
+        val engine = when (style) {
+            VideoStyle.PIXEL_ART -> PixelEngine.source()
+            VideoStyle.MOTION_GRAPHICS -> MotionGraphicsEngine.source()
+        }
+        val engineGlobal = when (style) {
+            VideoStyle.PIXEL_ART -> "window.PX"
+            VideoStyle.MOTION_GRAPHICS -> "window.PS"
+        }
         val headScript = buildString {
             append("<script id=\"$HARNESS_ID\">\n")
             append(CLOCK_GUARD_JS)
             append("\n")
-            if (injectEngine && !html.contains("window.PX")) {
-                append(PixelEngine.source())
+            if (injectEngine && !html.contains(engineGlobal)) {
+                append(engine)
                 append("\n")
             }
             append("</script>\n")
             append("<style id=\"ps-base-style\">")
-            append(BASE_CSS)
+            append(baseCss(style))
             append("</style>\n")
         }
         val headClose = html.indexOf("</head>", ignoreCase = true)

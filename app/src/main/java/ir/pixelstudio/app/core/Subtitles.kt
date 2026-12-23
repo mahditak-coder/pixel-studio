@@ -31,62 +31,114 @@ object SrtBuilder {
         return sb.toString()
     }
 
+    fun buildFromScenes(timings: List<SceneTiming>): String = build(SceneTimeline.toCues(timings))
+
     fun srtFileName(mp4Name: String): String {
         val base = if (mp4Name.lowercase(Locale.US).endsWith(".mp4")) mp4Name.dropLast(4) else mp4Name
         return "$base.srt"
     }
 }
 
-/** Subtitle look. Several styles share the same word-by-word RTL engine. */
+/** Subtitle look. All styles use the Vazirmatn font and the same word-by-word RTL engine. */
 enum class SubtitleStyle(val id: String, val label: String) {
     BAR("bar", "نوار مشکی"),
     BOLD("bold", "درشت با حاشیه"),
     MINIMAL("minimal", "مینیمال"),
-    PIXEL("pixel", "پیکسلی (فونت نوقته)");
+    ACCENT("accent", "زمینه رنگی");
 
     companion object {
-        fun fromId(id: String?): SubtitleStyle = entries.firstOrNull { it.id == id } ?: BAR
+        fun fromId(id: String?): SubtitleStyle {
+            val key = when (id) {
+                "pixel" -> "bar"
+                else -> id
+            }
+            return entries.firstOrNull { it.id == key } ?: BAR
+        }
     }
+}
+
+enum class SubtitleSize(val id: String, val label: String) {
+    SMALL("sm", "کوچک"),
+    MEDIUM("md", "متوسط"),
+    LARGE("lg", "بزرگ");
+
+    companion object {
+        fun fromId(id: String?): SubtitleSize = entries.firstOrNull { it.id == id } ?: MEDIUM
+    }
+}
+
+enum class SubtitlePosition(val id: String, val label: String) {
+    TOP("top", "بالا"),
+    CENTER("center", "وسط"),
+    BOTTOM("bottom", "پایین");
+
+    companion object {
+        fun fromId(id: String?): SubtitlePosition = entries.firstOrNull { it.id == id } ?: BOTTOM
+    }
+}
+
+/** All user choices for the burned-in subtitles. */
+data class SubtitleSettings(
+    val style: SubtitleStyle = SubtitleStyle.BAR,
+    val size: SubtitleSize = SubtitleSize.MEDIUM,
+    val position: SubtitlePosition = SubtitlePosition.BOTTOM,
+    val bgOpacity: Float = 0.55f,
+    val highlight: Boolean = true,
+) {
+    fun normalized(): SubtitleSettings = copy(
+        bgOpacity = (if (bgOpacity.isNaN()) 0.55f else bgOpacity).coerceIn(0f, 1f),
+    )
 }
 
 /**
  * Generates the subtitle overlay script injected into the page for BOTH preview and burned-in export.
- * - RTL, centered, inside Reels/Shorts safe areas (the caller passes the aspect ratio).
- * - Word-by-word highlight with per-word spans. Words are never split, so Persian letter joining is intact.
+ * - RTL, centered, inside short-video safe areas (the caller passes the aspect ratio).
+ * - Vazirmatn font (embedded as base64 TTF in the style element).
+ * - Word-by-word highlight only with a valid word timing and (when set) the cue highlight word.
  * - NO letter-spacing anywhere (letter-spacing breaks Persian joining).
- * - No line clamp or hidden overflow: lines wrap and grow upward, so no text is clipped.
+ * - Soft fade in/out of about 180 ms.
  * - Hooks window.__seek so it stays in sync with every playback path.
  */
 object SubtitleOverlay {
     const val OVERLAY_ID = "ps-sub-overlay"
     const val TEMPLATE_START = "// <overlay-js>"
     const val TEMPLATE_END = "// </overlay-js>"
+    const val FADE_SECONDS = 0.18
+
+    val DEFAULT_FONT_CSS: String
+        get() = "@font-face{font-family:\"Vazirmatn\";src:local(\"Vazirmatn\"),local(\"Vazirmatn Regular\");font-weight:400;font-display:swap;}" +
+            "@font-face{font-family:\"Vazirmatn\";src:local(\"Vazirmatn\"),local(\"Vazirmatn Bold\");font-weight:700 900;font-display:swap;}"
 
     fun buildJs(
-        timings: List<CueTiming>,
-        style: SubtitleStyle = SubtitleStyle.BAR,
+        cues: List<CueTiming>,
+        settings: SubtitleSettings = SubtitleSettings(),
         aspect: AspectRatio = AspectRatio.TALL,
-        fontCss: String = "",
+        fontCss: String = DEFAULT_FONT_CSS,
     ): String {
-        val items = timings
+        val s = settings.normalized()
+        val items = cues
             .filter { it.text.isNotBlank() && it.endMs > it.startMs }
             .joinToString(",") { cue ->
-                val start = String.format(Locale.US, "%.3f", cue.startMs / 1000.0)
-                val end = String.format(Locale.US, "%.3f", cue.endMs / 1000.0)
+                val start = secs(cue.startMs)
+                val end = secs(cue.endMs)
                 val words = cue.words
-                    .filter { it.text.isNotBlank() }
+                    .filter { it.text.isNotBlank() && it.endMs > it.startMs }
                     .joinToString(",") { w ->
-                        val ws = String.format(Locale.US, "%.3f", (cue.audioStartMs + w.startMs) / 1000.0)
-                        val we = String.format(Locale.US, "%.3f", (cue.audioStartMs + w.endMs) / 1000.0)
-                        "{\"s\":$ws,\"e\":$we,\"w\":${jsString(w.text)}}"
+                        "{\"s\":${secs(w.startMs)},\"e\":${secs(w.endMs)},\"w\":${jsString(w.text)}}"
                     }
-                "{\"start\":$start,\"end\":$end,\"text\":${jsString(cue.text.trim())},\"words\":[$words]}"
+                "{\"start\":$start,\"end\":$end,\"text\":${jsString(cue.text.trim())},\"hl\":${jsString(cue.highlight.trim())},\"words\":[$words]}"
             }
         val opts = buildString {
-            append("{\"style\":${jsString(style.id)},")
+            append("{\"style\":${jsString(s.style.id)},")
+            append("\"size\":${jsString(s.size.id)},")
+            append("\"position\":${jsString(s.position.id)},")
+            append("\"opacity\":${String.format(Locale.US, "%.3f", s.bgOpacity)},")
+            append("\"highlight\":${s.highlight},")
             append("\"bottom\":${jsString(bottomSafeArea(aspect))},")
+            append("\"top\":${jsString(topSafeArea(aspect))},")
             append("\"side\":${jsString(sideSafeArea(aspect))},")
-            append("\"highlight\":${jsString(highlightColor(style))}}")
+            append("\"highlightColor\":${jsString(highlightColor(s.style))},")
+            append("\"fade\":${String.format(Locale.US, "%.3f", FADE_SECONDS)}}")
         }
         return TEMPLATE
             .replace("__CUES__", "[$items]")
@@ -94,24 +146,28 @@ object SubtitleOverlay {
             .replace("__FONT_CSS__", jsString(fontCss))
     }
 
+    private fun secs(ms: Int): String = String.format(Locale.US, "%.3f", ms / 1000.0)
+
     /** Bottom margin in viewport percent: keeps captions clear of Reels/Shorts/TikTok UI. */
-    fun bottomSafeArea(aspect: AspectRatio): String = when (aspect) {
-        AspectRatio.TALL -> "18%"
-        AspectRatio.WIDE -> "7%"
-        AspectRatio.SQUARE -> "10%"
-        else -> "12%"
+    fun bottomSafeArea(aspect: AspectRatio): String = when (aspect.id) {
+        AspectRatio.TALL.id -> "16%"
+        AspectRatio.WIDE.id -> "7%"
+        else -> "10%"
     }
 
-    fun sideSafeArea(aspect: AspectRatio): String = when (aspect) {
-        AspectRatio.TALL -> "7%"
-        else -> "5%"
+    fun topSafeArea(aspect: AspectRatio): String = when (aspect.id) {
+        AspectRatio.TALL.id -> "10%"
+        AspectRatio.WIDE.id -> "8%"
+        else -> "8%"
     }
+
+    fun sideSafeArea(aspect: AspectRatio): String = "6%"
 
     fun highlightColor(style: SubtitleStyle): String = when (style) {
         SubtitleStyle.BAR -> "#ffe066"
         SubtitleStyle.BOLD -> "#ffd24a"
         SubtitleStyle.MINIMAL -> "#7ef9ff"
-        SubtitleStyle.PIXEL -> "#ffde59"
+        SubtitleStyle.ACCENT -> "#ffffff"
     }
 
     /** Safe JS string literal, including script-closing safety. */
@@ -155,29 +211,30 @@ object SubtitleOverlay {
   var styleEl = document.createElement('style');
   styleEl.id = 'ps-sub-style';
   styleEl.textContent = FONT_CSS + '\n' + [
-    '#ps-sub-overlay{position:absolute;left:' + OPTS.side + ';right:' + OPTS.side + ';bottom:' + OPTS.bottom + ';',
-    'direction:rtl;unicode-bidi:plaintext;text-align:center;box-sizing:border-box;z-index:2147483647;',
-    'pointer-events:none;display:none;max-width:calc(100% - 2 * ' + OPTS.side + ');margin:0 auto;',
-    'white-space:normal;overflow:visible;word-break:normal;overflow-wrap:normal;',
-    'font-size:5.2vmin;line-height:1.55;font-weight:900;}',
-    '#ps-sub-overlay .ps-box{display:inline-block;max-width:100%;padding:1.8vmin 2.6vmin;box-sizing:border-box;}',
+    '#ps-sub-overlay{position:absolute;left:' + OPTS.side + ';right:' + OPTS.side + ';direction:rtl;unicode-bidi:plaintext;text-align:center;box-sizing:border-box;z-index:2147483647;pointer-events:none;display:none;max-width:calc(100% - 2 * ' + OPTS.side + ');margin:0 auto;white-space:normal;overflow:visible;word-break:normal;overflow-wrap:normal;font-family:"Vazirmatn","Tahoma",sans-serif;font-size:5.2vmin;line-height:1.6;font-weight:700;}',
+    '#ps-sub-overlay .ps-box{display:inline-block;max-width:100%;padding:1.6vmin 2.6vmin;box-sizing:border-box;}',
     '#ps-sub-overlay .ps-word{display:inline;white-space:normal;}',
-    '#ps-sub-overlay .ps-word.ps-active{color:' + OPTS.highlight + ' !important;}',
+    '#ps-sub-overlay .ps-word.ps-active{color:' + OPTS.highlightColor + ' !important;}',
+    '#ps-sub-overlay.ps-size-sm{font-size:4.2vmin;}',
+    '#ps-sub-overlay.ps-size-md{font-size:5.2vmin;}',
+    '#ps-sub-overlay.ps-size-lg{font-size:6.4vmin;}',
     '#ps-sub-overlay.ps-long{font-size:4.1vmin;}',
-    '#ps-sub-overlay.ps-bar .ps-box{background:#000000;color:#ffffff;border:0.6vmin solid #ffffff;box-shadow:1.1vmin 1.1vmin 0 #000000;font-family:"Courier New",Courier,monospace;}',
-    '#ps-sub-overlay.ps-bold{font-size:5.6vmin;}',
-    '#ps-sub-overlay.ps-bold.ps-long{font-size:4.4vmin;}',
-    '#ps-sub-overlay.ps-bold .ps-box{color:#ffffff;font-family:"Vazirmatn","Tahoma",sans-serif;text-shadow:-0.5vmin 0 0 #000,0.5vmin 0 0 #000,0 -0.5vmin 0 #000,0 0.5vmin 0 #000,-0.4vmin -0.4vmin 0 #000,0.4vmin 0.4vmin 0 #000,-0.4vmin 0.4vmin 0 #000,0.4vmin -0.4vmin 0 #000;}',
-    '#ps-sub-overlay.ps-minimal .ps-box{background:rgba(8,10,20,0.72);color:#f4f4f4;border-radius:1.8vmin;font-family:"Vazirmatn","Tahoma",sans-serif;font-weight:700;}',
-    '#ps-sub-overlay.ps-pixel{font-size:5.8vmin;}',
-    '#ps-sub-overlay.ps-pixel.ps-long{font-size:4.6vmin;}',
-    '#ps-sub-overlay.ps-pixel .ps-box{background:#120a24;color:#ffffff;border:0.8vmin solid #ffe066;box-shadow:1.2vmin 1.2vmin 0 #000000;font-family:"PSNoqte","Vazirmatn","Tahoma",sans-serif;font-weight:400;}'
+    '#ps-sub-overlay.ps-long.ps-size-sm{font-size:3.5vmin;}',
+    '#ps-sub-overlay.ps-long.ps-size-lg{font-size:5.0vmin;}',
+    '#ps-sub-overlay.ps-pos-bottom{bottom:' + OPTS.bottom + ';}',
+    '#ps-sub-overlay.ps-pos-top{top:' + OPTS.top + ';}',
+    '#ps-sub-overlay.ps-pos-center{top:50%;transform:translateY(-50%);}',
+    '#ps-sub-overlay.ps-style-bar .ps-box{background:rgba(0,0,0,' + OPTS.opacity + ');color:#ffffff;border-radius:1.2vmin;}',
+    '#ps-sub-overlay.ps-style-bold{font-weight:900;}',
+    '#ps-sub-overlay.ps-style-bold .ps-box{color:#ffffff;background:rgba(0,0,0,' + OPTS.opacity + ');border-radius:1.2vmin;text-shadow:-0.35vmin 0 0 #000,0.35vmin 0 0 #000,0 -0.35vmin 0 #000,0 0.35vmin 0 #000,-0.3vmin -0.3vmin 0 #000,0.3vmin 0.3vmin 0 #000,-0.3vmin 0.3vmin 0 #000,0.3vmin -0.3vmin 0 #000;}',
+    '#ps-sub-overlay.ps-style-minimal .ps-box{background:rgba(8,10,20,' + OPTS.opacity + ');color:#f4f4f4;border-radius:2.2vmin;font-weight:400;}',
+    '#ps-sub-overlay.ps-style-accent .ps-box{background:rgba(124,58,237,' + OPTS.opacity + ');color:#ffffff;border-radius:1.6vmin;font-weight:700;}'
   ].join('\n');
   if (document.head && document.head.appendChild) document.head.appendChild(styleEl);
   else if (document.body) document.body.appendChild(styleEl);
   var el = document.createElement('div');
   el.id = 'ps-sub-overlay';
-  el.className = 'ps-' + OPTS.style;
+  el.className = 'ps-style-' + OPTS.style + ' ps-size-' + OPTS.size + ' ps-pos-' + OPTS.position;
   el.setAttribute('dir', 'rtl');
   el.setAttribute('lang', 'fa');
   var box = document.createElement('div');
@@ -187,6 +244,9 @@ object SubtitleOverlay {
   var currentCue = -2;
   var currentWord = -2;
   var wordEls = [];
+  function norm(s) {
+    return String(s || '').replace(/[\u200c\u200f\u200e]/g, '').trim();
+  }
   function buildWords(cue) {
     box.textContent = '';
     wordEls = [];
@@ -207,16 +267,40 @@ object SubtitleOverlay {
     if (index >= 0 && wordEls[index]) wordEls[index].className = 'ps-word ps-active';
     currentWord = index;
   }
-  function update(t) {
-    var idx = -1;
+  function findCue(t) {
     for (var i = 0; i < CUES.length; i++) {
-      if (t >= CUES[i].start && t < CUES[i].end) { idx = i; break; }
+      if (t >= CUES[i].start && t < CUES[i].end) return i;
     }
+    return -1;
+  }
+  function activeWord(cue, t) {
+    if (!OPTS.highlight) return -1;
+    var words = (cue.words && cue.words.length) ? cue.words : [];
+    if (!words.length) return -1;
+    var hl = norm(cue.hl);
+    var fallback = -1;
+    for (var j = 0; j < words.length; j++) {
+      var w = words[j];
+      if (typeof w.s !== 'number' || typeof w.e !== 'number' || w.e <= w.s) continue;
+      if (t >= w.s && t < w.e) {
+        if (hl) {
+          if (norm(w.w) === hl) return j;
+          if (fallback < 0) fallback = j;
+        } else {
+          return j;
+        }
+      }
+    }
+    return fallback;
+  }
+  function update(t) {
+    var idx = findCue(t);
     if (idx !== currentCue) {
       currentCue = idx;
       currentWord = -2;
       if (idx < 0) {
         el.style.display = 'none';
+        el.style.opacity = '0';
         box.textContent = '';
         wordEls = [];
       } else {
@@ -226,18 +310,11 @@ object SubtitleOverlay {
     }
     if (idx < 0) return;
     var cue = CUES[idx];
-    var active = -1;
-    var words = cue.words && cue.words.length ? cue.words : [{ s: cue.start, e: cue.end, w: cue.text }];
-    for (var j = 0; j < words.length; j++) {
-      if (t >= words[j].s && t < words[j].e) { active = j; break; }
-    }
-    if (active < 0) {
-      // Small gaps between words: keep the last started word highlighted.
-      for (var k = 0; k < words.length; k++) {
-        if (t >= words[k].s) active = k;
-      }
-    }
-    setActive(active);
+    var fade = OPTS.fade > 0 ? OPTS.fade : 0.001;
+    var fin = Math.max(0, Math.min(1, (t - cue.start) / fade));
+    var fout = Math.max(0, Math.min(1, (cue.end - t) / fade));
+    el.style.opacity = String(Math.min(fin, fout));
+    setActive(activeWord(cue, t));
   }
   var origSeek = window.__psOrigSeek || window.__seek;
   window.__psOrigSeek = origSeek;
@@ -246,7 +323,15 @@ object SubtitleOverlay {
     try { update(t); } catch (e) {}
     return r;
   };
-  window.__pixelStudioSubtitles = { update: update, cues: CUES, style: OPTS.style };
+  window.__pixelStudioSubtitles = {
+    update: update,
+    cues: CUES,
+    style: OPTS.style,
+    size: OPTS.size,
+    position: OPTS.position,
+    highlight: OPTS.highlight,
+    opacity: OPTS.opacity
+  };
   update(0);
 })();
 // </overlay-js>"""

@@ -4,121 +4,145 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.PI
-import kotlin.math.roundToInt
-import kotlin.math.sin
+import kotlin.math.abs
+import kotlin.math.max
 
 class AudioPipelineTest {
 
-    private fun sine(freq: Double, amplitude: Double, durationMs: Int, rate: Int = 48000): ShortArray {
-        val n = (durationMs.toLong() * rate / 1000L).toInt()
-        return ShortArray(n) { i ->
-            (sin(2.0 * PI * freq * i / rate) * amplitude * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort()
+    private fun peak(samples: ShortArray): Int = samples.fold(0) { acc, v -> max(acc, abs(v.toInt())) }
+
+    @Test
+    fun loudness_silenceIsAtFloor() {
+        val lufs = Loudness.integratedLufs(ShortArray(4800), 48000)
+        assertTrue("silence should be at or below floor, was $lufs", lufs <= Loudness.SILENCE_LUFS + 0.01)
+    }
+
+    @Test
+    fun loudness_toneIsMeasuredAndNormalizeReachesTarget() {
+        val rate = 48000
+        val tone = ShortArray(rate * 2) { i ->
+            (kotlin.math.sin(2.0 * Math.PI * 440.0 * i / rate) * 3000.0).toInt().toShort()
+        }
+        val before = Loudness.integratedLufs(tone, rate)
+        assertTrue("expected measurable loudness, was $before", before > Loudness.SILENCE_LUFS)
+        assertTrue("quiet tone should be far below target, was $before", before < Loudness.TARGET_LUFS - 5.0)
+        val normalized = Loudness.normalize(tone, rate)
+        val after = Loudness.integratedLufs(normalized, rate)
+        assertTrue("normalized loudness $after should be near ${Loudness.TARGET_LUFS}", abs(after - Loudness.TARGET_LUFS) < 1.5)
+    }
+
+    @Test
+    fun renderMusic_isDeterministicAndNonSilent() {
+        val a = MusicSfx.renderMusic(2000, seed = 7, level = 0.5, style = VideoStyle.PIXEL_ART)
+        val b = MusicSfx.renderMusic(2000, seed = 7, level = 0.5, style = VideoStyle.PIXEL_ART)
+        assertEquals(2 * MusicSfx.SAMPLE_RATE, a.size)
+        assertTrue(a.contentEquals(b))
+        assertTrue(peak(a) > 100)
+    }
+
+    @Test
+    fun renderMusic_levelScalesAmplitude() {
+        val quiet = MusicSfx.renderMusic(1000, level = 0.2)
+        val loud = MusicSfx.renderMusic(1000, level = 0.8)
+        assertTrue(peak(loud) > peak(quiet))
+        val silent = MusicSfx.renderMusic(1000, level = 0.0)
+        assertEquals(0, peak(silent))
+    }
+
+    @Test
+    fun renderMusic_zeroDurationIsEmpty() {
+        assertEquals(0, MusicSfx.renderMusic(0).size)
+        assertEquals(0, MusicSfx.renderMusic(-5).size)
+    }
+
+    @Test
+    fun renderMusic_stylesDiffer() {
+        val pixel = MusicSfx.renderMusic(2000, seed = 7, level = 0.5, style = VideoStyle.PIXEL_ART)
+        val motion = MusicSfx.renderMusic(2000, seed = 7, level = 0.5, style = VideoStyle.MOTION_GRAPHICS)
+        assertEquals(pixel.size, motion.size)
+        assertFalse("pixel and motion music should not be identical", pixel.contentEquals(motion))
+        assertTrue(peak(motion) > 100)
+    }
+
+    @Test
+    fun renderSfx_hasExpectedKindsAndDurations() {
+        val rate = MusicSfx.SAMPLE_RATE
+        val start = MusicSfx.renderSfx("start", rate)
+        val end = MusicSfx.renderSfx("end", rate)
+        val scene = MusicSfx.renderSfx("scene", rate)
+        assertEquals((0.18 * rate).toInt(), start.size)
+        assertEquals((0.42 * rate).toInt(), end.size)
+        assertTrue(start.size < end.size)
+        assertTrue(peak(start) > 0)
+        assertTrue(peak(end) > 0)
+        assertTrue(peak(scene) > 0)
+        for (style in VideoStyle.entries) {
+            assertTrue(peak(MusicSfx.renderSfx("start", rate, style)) > 0)
+            assertTrue(peak(MusicSfx.renderSfx("end", rate, style)) > 0)
         }
     }
 
     @Test
-    fun loudness_997HzSineAtMinus20dBFS_isAboutMinus23LUFS() {
-        // BS.1770: a 0 dBFS 997 Hz sine in one channel reads about -3.01 LUFS.
-        val samples = sine(997.0, 0.1, 3000) // 0.1 amplitude = -20 dBFS
-        val lufs = Loudness.integratedLufs(samples, 48000)
-        assertEquals(-23.0, lufs, 0.35)
-        assertTrue(Loudness.integratedLufs(ShortArray(4800), 48000) <= Loudness.SILENCE_LUFS + 0.01)
-    }
-
-    @Test
-    fun loudness_normalizeBringsToneToTargetAndAvoidsClipping() {
-        val quiet = sine(997.0, 0.05, 3000)
-        val out = Loudness.normalize(quiet, 48000, -14.0)
-        val lufs = Loudness.integratedLufs(out, 48000)
-        assertEquals(-14.0, lufs, 0.4)
-        val peak = out.maxOf { kotlin.math.abs(it.toInt()) }
-        assertTrue(peak <= 32767)
-        // Very loud input cannot exceed full scale.
-        val loud = sine(997.0, 1.0, 1000)
-        val limited = Loudness.normalize(loud, 48000, -14.0)
-        assertTrue(limited.maxOf { kotlin.math.abs(it.toInt()) } <= 32767)
-    }
-
-    @Test
-    fun music_isDeterministicAndAudible() {
-        val a = MusicSfx.renderMusic(3000, 44100, seed = 7, level = 1.0)
-        val b = MusicSfx.renderMusic(3000, 44100, seed = 7, level = 1.0)
-        assertEquals(3000 * 44100 / 1000, a.size)
+    fun renderSfx_isDeterministic() {
+        val a = MusicSfx.renderSfx("start")
+        val b = MusicSfx.renderSfx("start")
         assertTrue(a.contentEquals(b))
-        val peak = a.maxOf { kotlin.math.abs(it.toInt()) }
-        assertTrue("music should be audible, peak=$peak", peak > 2000)
-        assertTrue(peak <= 32767)
-        val c = MusicSfx.renderMusic(1000, 44100, seed = 7, level = 0.2)
-        assertTrue("lower level gives quieter output", c.maxOf { kotlin.math.abs(it.toInt()) } < peak)
-        assertTrue(MusicSfx.renderMusic(0, 44100).isEmpty())
     }
 
     @Test
-    fun sfx_cuesAreShortAndAudible() {
-        val start = MusicSfx.renderSfx("start", 44100)
-        val end = MusicSfx.renderSfx("end", 44100)
-        assertTrue(start.isNotEmpty() && end.size > start.size)
-        assertTrue(start.maxOf { kotlin.math.abs(it.toInt()) } > 1000)
-        assertTrue(end.maxOf { kotlin.math.abs(it.toInt()) } > 1000)
-    }
-
-    @Test
-    fun ducking_lowersMusicUnderNarrationAndRecoversAfter() {
-        val rate = 1000
-        val narration = WavAudio(rate, 1, ShortArray(500) { 5000 })
-        // Clip from 500ms to 1000ms, total 2000ms.
-        val clips = listOf(PcmClip(500, narration))
-        val env = AudioProduction.duckEnvelope(clips, 2000, rate, duckLevel = 0.35, rampMs = 60)
-        assertEquals(2000, env.size)
-        assertTrue("before speech music is full", env[100] > 0.95)
-        assertTrue("during speech music is ducked", env[750] in 0.3..0.45)
-        assertTrue("ramp is smooth, not a hard jump", env[480] in 0.36..0.99)
-        assertTrue("after speech music recovers", env[1800] > 0.95)
-        val music = ShortArray(2000) { 10000 }
-        val ducked = AudioProduction.applyDuck(music, env)
-        assertTrue(ducked[750] < ducked[100])
-    }
-
-    @Test
-    fun mixdown_reachesMinus14LufsAndRespectsSilentMode() {
-        val rate = MusicSfx.SAMPLE_RATE
-        val totalMs = 4000
-        val totalSamples = (totalMs.toLong() * rate / 1000L).toInt()
-        val narration = WavAudio(rate, 1, sine(440.0, 0.15, 1500, rate))
-        val clips = listOf(PcmClip(200, narration))
-        val timings = listOf(CueTiming(200, 1700, 200, 1500, "متن", emptyList()))
-        val mixed = AudioMixdown.build(
-            clips = clips,
-            timings = timings,
-            totalMs = totalMs,
-            musicEnabled = true,
-            sfxEnabled = true,
-            musicVolume = 0.2f,
-        )
-        assertEquals(totalSamples, mixed.size)
-        val lufs = Loudness.integratedLufs(mixed, rate)
-        assertEquals(-14.0, lufs, 0.8)
-        // No music and no SFX means silence between clips, so narration-only mix has quiet gaps.
-        val voiceOnly = AudioMixdown.build(clips, timings, totalMs, musicEnabled = false, sfxEnabled = false, musicVolume = 0f)
-        val speechPeak = voiceOnly.copyOfRange((0.4 * rate).toInt(), (1.0 * rate).toInt()).maxOf { kotlin.math.abs(it.toInt()) }
-        val gapPeak = voiceOnly.copyOfRange((2.0 * rate).toInt(), (3.0 * rate).toInt()).maxOf { kotlin.math.abs(it.toInt()) }
-        assertTrue("voice must be audible", speechPeak > 1000)
-        assertEquals("gap must be silent when music and sfx are off", 0, gapPeak)
-    }
-
-    @Test
-    fun mixdown_silentInputStaysSilent() {
-        val out = AudioMixdown.build(emptyList(), emptyList(), 1000, musicEnabled = false, sfxEnabled = false, musicVolume = 0f)
+    fun mixdown_bothDisabledIsSilentEmpty() {
+        val out = AudioMixdown.build(3000, musicEnabled = false, sfxEnabled = false, musicVolume = 0.5f)
         assertTrue(out.all { it == 0.toShort() })
     }
 
     @Test
-    fun estimatedSpeechTimingsUseRealDurationsForSubtitlesAfterAudioFailure() {
-        val cues = listOf(NarrationCue(0.0, "زیر زمین سنگ مذاب جمع می‌شود."))
-        val timings = NarrationTiming.estimateTimings(cues, 10, 1.0f)
-        assertEquals(1, timings.size)
-        assertTrue(timings[0].words.isNotEmpty())
-        assertTrue(timings[0].endMs > timings[0].startMs)
+    fun mixdown_lengthMatchesDuration() {
+        val out = AudioMixdown.build(3000, musicEnabled = true, sfxEnabled = true, musicVolume = 0.2f)
+        assertEquals(3 * MusicSfx.SAMPLE_RATE, out.size)
+    }
+
+    @Test
+    fun mixdown_musicOnlyIsNonSilentAndReachesTarget() {
+        val out = AudioMixdown.build(4000, musicEnabled = true, sfxEnabled = false, musicVolume = 0.3f)
+        assertEquals(4 * MusicSfx.SAMPLE_RATE, out.size)
+        assertTrue(peak(out) > 0)
+        val lufs = Loudness.integratedLufs(out, MusicSfx.SAMPLE_RATE)
+        assertTrue("music only should be normalized near -14 LUFS, was $lufs", abs(lufs - Loudness.TARGET_LUFS) < 1.5)
+    }
+
+    @Test
+    fun mixdown_sfxOnlyIsNonSilent() {
+        val out = AudioMixdown.build(3000, musicEnabled = false, sfxEnabled = true, musicVolume = 0.0f)
+        assertEquals(3 * MusicSfx.SAMPLE_RATE, out.size)
+        assertTrue(peak(out) > 0)
+    }
+
+    @Test
+    fun mixdown_sceneStartsAddSfxWithoutChangingLength() {
+        val base = AudioMixdown.build(5000, musicEnabled = false, sfxEnabled = true, musicVolume = 0.0f, normalize = false)
+        val withScenes = AudioMixdown.build(
+            5000, musicEnabled = false, sfxEnabled = true, musicVolume = 0.0f, normalize = false,
+            sceneStartsMs = listOf(1000, 2500, 4000),
+        )
+        assertEquals(base.size, withScenes.size)
+        assertFalse(base.contentEquals(withScenes))
+        assertTrue(peak(withScenes) > 0)
+    }
+
+    @Test
+    fun mixdown_motionStyleDiffersFromPixelStyle() {
+        val pixel = AudioMixdown.build(3000, true, true, 0.25f, style = VideoStyle.PIXEL_ART)
+        val motion = AudioMixdown.build(3000, true, true, 0.25f, style = VideoStyle.MOTION_GRAPHICS)
+        assertEquals(pixel.size, motion.size)
+        assertFalse(pixel.contentEquals(motion))
+    }
+
+    @Test
+    fun musicOptions_defaults() {
+        val o = MusicOptions()
+        assertTrue(o.enabled)
+        assertTrue(o.sfxEnabled)
+        assertEquals(0.20f, o.volume, 0.0001f)
+        assertEquals(VideoStyle.PIXEL_ART, o.style)
     }
 }

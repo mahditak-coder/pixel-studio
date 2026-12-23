@@ -11,8 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
 
 data class GenState(
@@ -37,7 +35,6 @@ class GenerationManager(
     private val _states = MutableStateFlow<Map<String, GenState>>(emptyMap())
     val states: StateFlow<Map<String, GenState>> = _states.asStateFlow()
     private val jobs = ConcurrentHashMap<String, Job>()
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun stateFor(projectId: String): GenState = _states.value[projectId] ?: GenState()
 
@@ -75,7 +72,7 @@ class GenerationManager(
         jobs[project.id] = scope.launch {
             try {
                 val cfg = configFor(project)
-                when (val res = llmClient.generateScript(cfg, project.topic, aspect, durationSeconds)) {
+                when (val res = llmClient.generateScript(cfg, project.topic, aspect, durationSeconds, project.videoStyle)) {
                     is LlmResult.Failure -> update(project.id, GenState(error = res.message))
                     is LlmResult.Success -> {
                         val plan = res.value
@@ -88,15 +85,11 @@ class GenerationManager(
                                 title = plan.title.trim().takeIf { it.isNotEmpty() && latest.title.isBlank() } ?: latest.title,
                                 providerId = cfg.provider.id,
                                 model = cfg.model,
-                                // A new script restarts the conversation at the scenario step and
-                                // drops the media and export results of the previous script.
-                                conversationStep = ConversationStep.SCENARIO.id,
+                                // A new script restarts the conversation at the script step and
+                                // drops the export result of the previous script.
+                                conversationStep = ConversationStep.SCRIPT.id,
                                 scenarioApproved = false,
-                                sampleApproved = false,
-                                framesApproved = false,
-                                sampleAudioPath = "",
-                                fullAudioPath = "",
-                                framePaths = emptyList(),
+                                animationApproved = false,
                                 lastExportName = "",
                                 lastExportAt = 0L,
                                 lastExportUri = "",
@@ -106,7 +99,7 @@ class GenerationManager(
                         )
                         update(
                             project.id,
-                            GenState(notice = "سناریو آماده است. متن‌ها و نکته‌های علمی را بررسی کنید، سپس صدای روایت را اندازه بگیرید."),
+                            GenState(notice = "سناریو آماده است. زیرنویس‌ها و نکته‌های علمی را بررسی کنید، سپس انیمیشن را بسازید."),
                         )
                     }
                 }
@@ -128,7 +121,7 @@ class GenerationManager(
         jobs[project.id] = scope.launch {
             try {
                 val cfg = configFor(project)
-                when (val res = llmClient.regenerateScene(cfg, plan, index, durationSeconds, instruction)) {
+                when (val res = llmClient.regenerateScene(cfg, plan, index, durationSeconds, instruction, project.videoStyle)) {
                     is LlmResult.Failure -> update(project.id, GenState(error = res.message))
                     is LlmResult.Success -> {
                         val scenes = plan.scenes.toMutableList()
@@ -139,14 +132,21 @@ class GenerationManager(
                         scenes[index] = res.value
                         val newPlan = plan.copy(scenes = scenes)
                         val latest = repository.get(project.id) ?: project
-                        repository.save(
-                            latest.copy(
-                                scriptJson = ScriptValidator.encode(newPlan),
-                                timingsJson = "",
-                                updatedAt = System.currentTimeMillis(),
-                            ),
+                        val timings = SceneTimeline.build(newPlan.scenes, latest.durationSeconds.toDouble())
+                        val saved = latest.copy(
+                            scriptJson = ScriptValidator.encode(newPlan),
+                            timingsJson = ScriptValidator.encodeTimings(timings),
+                            scenarioApproved = false,
+                            animationApproved = false,
+                            conversationStep = ConversationStep.SCRIPT.id,
+                            lastExportName = "",
+                            lastExportAt = 0L,
+                            lastExportUri = "",
+                            lastExportDisplayPath = "",
+                            updatedAt = System.currentTimeMillis(),
                         )
-                        update(project.id, GenState(notice = "صحنه ${index + 1} عوض شد. زمان‌بندی صدا دوباره اندازه گرفته می‌شود."))
+                        repository.save(saved)
+                        update(project.id, GenState(notice = "صحنه ${index + 1} عوض شد. برای ادامه سناریو را دوباره تأیید کنید."))
                     }
                 }
             } catch (e: CancellationException) {
@@ -177,6 +177,7 @@ class GenerationManager(
         jobs[project.id] = scope.launch {
             try {
                 val cfg = configFor(project)
+                val style = project.videoStyle
                 val res = llmClient.generateHtml(
                     config = cfg,
                     topic = project.topic,
@@ -185,6 +186,7 @@ class GenerationManager(
                     plan = plan,
                     timings = timings,
                     expectedDurationSeconds = durationSeconds.toDouble(),
+                    style = style,
                 )
                 when (res) {
                     is LlmResult.Failure -> update(project.id, GenState(error = res.message))
@@ -197,7 +199,9 @@ class GenerationManager(
                             providerId = cfg.provider.id,
                             model = cfg.model,
                             scriptJson = plan?.let { ScriptValidator.encode(it) } ?: latest.scriptJson,
-                            timingsJson = if (timings.isNullOrEmpty()) latest.timingsJson else json.encodeToString(timings),
+                            timingsJson = if (timings.isNullOrEmpty()) latest.timingsJson else ScriptValidator.encodeTimings(timings),
+                            animationApproved = false,
+                            conversationStep = ConversationStep.PREVIEW.id,
                             updatedAt = now,
                         )
                         repository.save(updated)

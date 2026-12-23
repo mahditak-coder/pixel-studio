@@ -19,171 +19,23 @@
 <script>
 (function () {
   "use strict";
-  var W = 180, H = 320;
   var canvas = document.getElementById("stage");
-  var ctx = canvas.getContext("2d");
-  ctx.imageSmoothingEnabled = false;
-
-  // 16-color retro palette
-  var PAL = [
-    "#0b0a14", "#1b1230", "#2d1b4e", "#4a2c6e",
-    "#2b1a12", "#4a2c1c", "#6b3f26", "#8f5a34",
-    "#3a3a4a", "#5a5a70", "#8a8aa0", "#c0c0d0",
-    "#a01020", "#ff4a1c", "#ff9f1c", "#ffe066"
-  ];
-
-  // 3x5 pixel font for short captions
-  var FONT = {
-    "V": ["101","101","101","101","010"],
-    "O": ["010","101","101","101","010"],
-    "L": ["100","100","100","100","111"],
-    "C": ["011","100","100","100","011"],
-    "A": ["010","101","111","101","101"],
-    "N": ["101","111","111","101","101"],
-    "E": ["111","100","110","100","111"],
-    "R": ["110","101","110","101","101"],
-    "U": ["101","101","101","101","111"],
-    "P": ["110","101","110","100","100"],
-    "T": ["111","010","010","010","010"],
-    "I": ["111","010","010","010","111"],
-    " ": ["000","000","000","000","000"]
-  };
-
-  function px(x, y, w, h, c) {
-    ctx.fillStyle = c;
-    ctx.fillRect(Math.round(x), Math.round(y), w, h);
-  }
-
-  function text(str, x, y, c, scale) {
-    var s = scale || 1;
-    for (var i = 0; i < str.length; i++) {
-      var g = FONT[str.charAt(i)] || FONT[" "];
-      for (var r = 0; r < 5; r++) {
-        for (var col = 0; col < 3; col++) {
-          if (g[r].charAt(col) === "1") px(x + (i * 4 + col) * s, y + r * s, s, s, c);
-        }
-      }
-    }
-  }
-
+  var PX = window.PX;
+  PX.init(canvas);
+  var W = PX.W;
+  var H = PX.H;
+  var PAL = PX.PALETTES.volcano;
   var DURATION = 10;
   window.__duration = 10;
 
-  // Narration sentences synced with the scenes (local TTS on the phone).
-  window.__narration = [
-    { start: 0.0, text: "زیر زمین، سنگ مذاب در مخزن آتشفشان جمع می‌شود." },
-    { start: 2.5, text: "گاز و بخار فشار داخل مخزن را بالا می‌برند." },
-    { start: 4.0, text: "دریچه باز می‌شود و فوران آتشفشان شروع می‌شود." },
-    { start: 6.5, text: "خاکستر و گدازه از دهانه بیرون می‌ریزند." },
-    { start: 8.0, text: "سپس فشار کم می‌شود و آتشفشان آرام می‌گیرد." }
-  ];
-
-  // Deterministic hash -> pseudo random in [0,1). Pure function.
-  function hash(n) {
-    var v = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-    return v - Math.floor(v);
-  }
-
-  // Static mountain shape: height of the volcano silhouette at each column.
+  // Height of the volcano cone at each column.
   function volcanoTop(x) {
     var dx = Math.abs(x - 90);
-    if (dx > 62) return 320;
+    if (dx > 62) return H;
     return 230 - Math.round((62 - dx) * 1.15);
   }
 
-  function drawSky(t) {
-    // dithered banded sky
-    for (var y = 0; y < H; y++) {
-      var c = y < 70 ? PAL[1] : (y < 130 ? PAL[2] : PAL[3]);
-      px(0, y, W, 1, c);
-    }
-    // stars with fixed positions
-    for (var i = 0; i < 26; i++) {
-      var sx = Math.floor(hash(i + 1) * W);
-      var sy = Math.floor(hash(i + 101) * 120);
-      var tw = 0.5 + 0.5 * Math.sin(t * 2 + i);
-      px(sx, sy, 1, 1, tw > 0.6 ? PAL[11] : PAL[9]);
-    }
-  }
-
-  function drawMountain(t, pressure) {
-    // ash and rock layers of the cone, drawn per column block
-    for (var x = 14; x < 166; x += 2) {
-      var top = volcanoTop(x);
-      if (top >= 320) continue;
-      for (var y = top; y < 320; y += 2) {
-        var layer = Math.floor((y - top) / 14) % 3;
-        var c = layer === 0 ? PAL[8] : (layer === 1 ? PAL[9] : PAL[5]);
-        px(x, y, 2, 2, c);
-      }
-    }
-    // crater rim
-    px(76, 228, 28, 4, PAL[4]);
-    px(80, 224, 20, 4, PAL[6]);
-    // conduit from chamber to crater
-    px(86, 236, 8, 70, PAL[4]);
-    px(88, 236 + (1 - pressure) * 70, 4, pressure * 70, pressure > 0.85 ? PAL[15] : PAL[13]);
-    // magma chamber
-    px(70, 300, 40, 16, PAL[4]);
-    px(74, 303, 32, 10, pressure > 0.85 ? PAL[14] : PAL[12]);
-    for (var b = 0; b < 4; b++) {
-      var bx = 78 + Math.floor(hash(b + 7) * 24);
-      var by = 307 - ((t * 14 + b * 5) % 8);
-      px(bx, by, 2, 2, PAL[15]);
-    }
-    // ground
-    px(0, 310, W, 10, PAL[5]);
-    px(0, 316, W, 4, PAL[4]);
-  }
-
-  function drawEruption(t, strength) {
-    // Plume: 60 deterministic particles rising with gravity
-    for (var i = 0; i < 60; i++) {
-      var phase = (t * 0.9 + hash(i + 31)) % 1;
-      if (phase > strength) continue;
-      var p = phase / Math.max(0.001, strength);
-      var vx = (hash(i + 55) - 0.5) * 90;
-      var vy = 70 + hash(i + 88) * 60;
-      var x = 90 + vx * p;
-      var y = 222 - vy * p + 70 * p * p;
-      var size = p < 0.5 ? 4 : 2;
-      var c = p < 0.25 ? PAL[15] : (p < 0.5 ? PAL[14] : (p < 0.75 ? PAL[13] : PAL[10]));
-      if (x >= 0 && x < W && y >= 0 && y < H) px(x, y, size, size, c);
-    }
-    // lava fountain sparks near crater
-    if (strength > 0.4) {
-      for (var k = 0; k < 12; k++) {
-        var sp = (t * 2.2 + hash(k + 200)) % 1;
-        var ang = -Math.PI / 2 + (hash(k + 300) - 0.5) * 2.2;
-        var sx = 90 + Math.cos(ang) * 34 * sp;
-        var sy = 224 + Math.sin(ang) * 40 * sp + 30 * sp * sp;
-        px(sx, sy, 2, 2, PAL[14]);
-      }
-    }
-    // lava flow down the right side of the cone
-    var flow = strength > 0.5 ? Math.min(1, (strength - 0.5) * 2) : 0;
-    if (flow > 0) {
-      for (var s = 0; s < 40 * flow; s += 1) {
-        var fx = 96 + s * 1.2;
-        var ft = volcanoTop(fx);
-        if (ft < 320) px(fx, ft, 2, 4, (s + Math.floor(t * 6)) % 5 === 0 ? PAL[14] : PAL[13]);
-      }
-    }
-  }
-
-  function drawHud(t, phaseName) {
-    px(0, 0, W, 14, PAL[0]);
-    text(phaseName, 6, 4, PAL[15], 1);
-    // progress bar
-    px(0, 317, W, 3, PAL[0]);
-    px(0, 317, Math.round(W * Math.min(1, t / DURATION)), 3, PAL[14]);
-    // pressure meter on the left
-    px(6, 30, 6, 60, PAL[0]);
-    var pressure = pressureAt(t);
-    px(7, 31 + Math.round(58 * (1 - pressure)), 4, Math.round(58 * pressure), pressure > 0.85 ? PAL[13] : PAL[12]);
-  }
-
-  // Pressure cycle: builds 0..4s, eruption 4..8s, settles 8..10s
+  // Pressure cycle: builds 0..4s, eruption 4..8s, settles 8..10s.
   function pressureAt(t) {
     if (t < 4) return 0.25 + 0.6 * (t / 4);
     if (t < 8) return 1.0 - 0.75 * ((t - 4) / 4);
@@ -202,14 +54,82 @@
     return "COOLING";
   }
 
+  function drawMountain(t, pressure) {
+    for (var x = 14; x < 166; x += 2) {
+      var top = volcanoTop(x);
+      if (top >= H) continue;
+      for (var y = top; y < H; y += 2) {
+        var layer = Math.floor((y - top) / 14) % 3;
+        var c = layer === 0 ? PAL[8] : (layer === 1 ? PAL[9] : PAL[5]);
+        PX.px(x, y, 2, 2, c);
+      }
+    }
+    // Crater rim.
+    PX.px(76, 228, 28, 4, PAL[4]);
+    PX.px(80, 224, 20, 4, PAL[6]);
+    // Conduit from the magma chamber to the crater.
+    PX.px(86, 236, 8, 70, PAL[4]);
+    PX.px(88, 236 + (1 - pressure) * 70, 4, pressure * 70, pressure > 0.85 ? PAL[15] : PAL[13]);
+    // Magma chamber.
+    PX.px(70, 300, 40, 16, PAL[4]);
+    PX.px(74, 303, 32, 10, pressure > 0.85 ? PAL[14] : PAL[12]);
+    for (var b = 0; b < 4; b++) {
+      var bx = 78 + Math.floor(PX.rand(7, b) * 24);
+      var by = 307 - ((t * 14 + b * 5) % 8);
+      PX.px(bx, by, 2, 2, PAL[15]);
+    }
+    // Ground.
+    PX.px(0, 310, W, 10, PAL[5]);
+    PX.px(0, 316, W, 4, PAL[4]);
+  }
+
+  function drawEruption(t, strength) {
+    // Ash plume: deterministic particles rising from the crater.
+    PX.particles({
+      t: t, x: 90, y: 222, count: Math.round(60 * strength), seed: 31,
+      colors: [PAL[15], PAL[14], PAL[13], PAL[10]],
+      speed: 90, spread: 1.6, angle: -Math.PI / 2, gravity: 70, size: 3, life: 1.4
+    });
+    // Lava fountain sparks near the crater.
+    if (strength > 0.4) {
+      PX.particles({
+        t: t, x: 90, y: 224, count: 16, seed: 200,
+        colors: [PAL[14], PAL[15], PAL[13]],
+        speed: 44, spread: 2.2, angle: -Math.PI / 2, gravity: 80, size: 2, life: 0.7
+      });
+    }
+    // Lava flow down the right side of the cone.
+    var flow = strength > 0.5 ? Math.min(1, (strength - 0.5) * 2) : 0;
+    if (flow > 0) {
+      for (var s = 0; s < 40 * flow; s += 1) {
+        var fx = 96 + s * 1.2;
+        var ft = volcanoTop(fx);
+        if (ft < H) PX.px(fx, ft, 2, 4, (s + Math.floor(t * 6)) % 5 === 0 ? PAL[14] : PAL[13]);
+      }
+    }
+  }
+
+  function drawHud(t, caption) {
+    PX.px(0, 0, W, 14, PAL[0]);
+    PX.text(caption, 6, 4, PAL[15], 1);
+    // Progress bar.
+    PX.px(0, 317, W, 3, PAL[0]);
+    PX.px(0, 317, Math.round(W * Math.min(1, t / DURATION)), 3, PAL[14]);
+    // Pressure meter on the left.
+    PX.meter(6, 30, 6, 60, pressureAt(t), PAL[0], pressureAt(t) > 0.85 ? PAL[13] : PAL[12]);
+  }
+
   window.__seek = function (t) {
     t = Math.max(0, Math.min(DURATION, t));
     var pressure = pressureAt(t);
     var strength = strengthAt(t);
-    drawSky(t);
+    PX.background("night", t, { palette: "volcano", top: PAL[1], bottom: PAL[3], bands: 6, seed: 7, stars: 26 });
     drawEruption(t, strength);
     drawMountain(t, pressure);
     drawHud(t, captionAt(t));
+    // Short fade at the very start and end of the clip.
+    if (t < 0.5) PX.transition("fade", 1 - t / 0.5, PAL[0]);
+    if (t > DURATION - 0.5) PX.transition("fade", (t - (DURATION - 0.5)) / 0.5, PAL[0]);
   };
 
   // Live preview loop: always driven by __seek for deterministic rendering.

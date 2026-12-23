@@ -7,32 +7,23 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
-import ir.pixelstudio.app.audio.NarrationEngines
-import ir.pixelstudio.app.audio.NarrationSynth
-import ir.pixelstudio.app.audio.TtsException
 import ir.pixelstudio.app.core.AudioMixdown
 import ir.pixelstudio.app.core.CueTiming
 import ir.pixelstudio.app.core.FrameHealth
 import ir.pixelstudio.app.core.FrameScaler
 import ir.pixelstudio.app.core.MusicSfx
-import ir.pixelstudio.app.core.NarrationMode
-import ir.pixelstudio.app.core.NarrationParse
-import ir.pixelstudio.app.core.NarrationParser
-import ir.pixelstudio.app.core.NarrationTiming
 import ir.pixelstudio.app.core.OutputNaming
-import ir.pixelstudio.app.core.PcmClip
-import ir.pixelstudio.app.core.PersianText
-import ir.pixelstudio.app.core.PixelEngine
-import ir.pixelstudio.app.core.ScheduleResult
+import ir.pixelstudio.app.core.SceneTimeline
+import ir.pixelstudio.app.core.SceneTiming
 import ir.pixelstudio.app.core.ScriptPlan
 import ir.pixelstudio.app.core.SrtBuilder
 import ir.pixelstudio.app.core.SubtitleOverlay
+import ir.pixelstudio.app.core.SubtitleSettings
 import ir.pixelstudio.app.core.SubtitleStyle
 import ir.pixelstudio.app.core.Timebase
 import ir.pixelstudio.app.core.VideoMetadata
 import ir.pixelstudio.app.core.VideoSpec
-import ir.pixelstudio.app.core.WavAudio
-import ir.pixelstudio.app.core.WordTiming
+import ir.pixelstudio.app.core.VideoStyle
 import ir.pixelstudio.app.export.MediaStoreSaver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -49,16 +40,27 @@ import java.io.File
 import java.util.Base64
 import kotlin.math.roundToInt
 
-/** Per-export narration, subtitle and audio options (stored per project). */
+/** Per-export subtitle and audio options (stored per project). */
 data class ExportOptions(
-    val mode: NarrationMode = NarrationMode.NARRATION_AND_SUBTITLES,
-    val voiceName: String = "",
-    val speechRate: Float = 1.0f,
+    val style: VideoStyle = VideoStyle.PIXEL_ART,
+    val subtitlesEnabled: Boolean = true,
     val subtitleStyle: SubtitleStyle = SubtitleStyle.BAR,
+    val subtitleSize: String = "md",
+    val subtitlePosition: String = "bottom",
+    val subtitleBgOpacity: Float = 0.55f,
+    val subtitleHighlight: Boolean = true,
     val musicEnabled: Boolean = true,
     val sfxEnabled: Boolean = true,
     val musicVolume: Float = 0.20f,
-)
+) {
+    fun subtitleSettings(): SubtitleSettings = SubtitleSettings(
+        style = subtitleStyle,
+        size = ir.pixelstudio.app.core.SubtitleSize.fromId(subtitleSize),
+        position = ir.pixelstudio.app.core.SubtitlePosition.fromId(subtitlePosition),
+        bgOpacity = subtitleBgOpacity,
+        highlight = subtitleHighlight,
+    ).normalized()
+}
 
 /** Everything one export needs. */
 data class ExportRequest(
@@ -67,6 +69,7 @@ data class ExportRequest(
     val options: ExportOptions,
     val metadata: VideoMetadata,
     val scriptPlan: ScriptPlan? = null,
+    val timings: List<SceneTiming> = emptyList(),
 )
 
 sealed interface ExportState {
@@ -85,24 +88,21 @@ sealed interface ExportState {
         val title: String = "",
         val description: String = "",
         val hashtags: List<String> = emptyList(),
-        val source: String = "",
+        val source: String = "silent",
         val projectId: String = "",
     ) : ExportState
     data class Failed(val message: String) : ExportState
     data object Cancelled : ExportState
 }
 
-/** Thrown when measured narration cannot fit without overlap or cut-off. Fails the export clearly. */
-class NarrationFitException(message: String) : Exception(message)
-
 /**
  * One export at a time, running in the application scope and kept alive by [ExportService].
  * The export is not cancelled when the user navigates away.
  *
- * Pipeline: narration timing (real WAV durations, non-overlapping schedule) -> subtitle overlay
- * (same script as preview) -> logical-size WebView frames -> exact integer upscale to 1080p ->
- * blank/stale frame checks -> H.264 with BT.709 limited-range metadata -> chiptune music + SFX
- * with ducking + loudness normalization (~-14 LUFS) -> AAC -> MP4 merge -> MediaStore + SRT + cover.
+ * Pipeline: scene timings -> subtitle overlay (same script as preview) -> WebView frames at the
+ * renderer's canvas size -> exact integer upscale for Pixel Art -> blank/stale frame checks ->
+ * H.264 with BT.709 limited-range metadata -> independent music + SFX mixdown with loudness
+ * normalization (~-14 LUFS) -> AAC -> MP4 merge -> MediaStore + SRT + cover.
  */
 class ExportManager(context: Context) {
     private val appContext = context.applicationContext
@@ -140,120 +140,64 @@ class ExportManager(context: Context) {
             val audioTemp = File(workDir, "audio.m4a")
             val finalTemp = File(workDir, "final.mp4")
             var encoder: VideoFrameEncoder? = null
-            var tts: NarrationSynth? = null
             val warnings = ArrayList<String>()
             try {
-                val parsed = NarrationParser.parse(request.html)
-                val cues = (parsed as? NarrationParse.Ok)?.cues.orEmpty()
-                val narrationOn = request.options.mode.narrationOn
-                val subtitlesOn = request.options.mode.subtitlesOn
                 val spec = request.spec
-                if (narrationOn && cues.isEmpty()) {
-                    warnings += if (parsed is NarrationParse.Invalid) {
-                        "متن روایت (window.__narration) در این کد نامعتبر است: ${parsed.reason}؛ ویدیو بی‌صدا ساخته شد."
-                    } else {
-                        "این کد متن روایت (window.__narration) ندارد؛ ویدیو بی‌صدا ساخته شد."
-                    }
-                }
-
-                // ---- 1. Local TTS: one WAV per sentence, real durations, non-overlapping schedule ----
-                var audioReady = false
-                var clips: List<PcmClip> = emptyList()
-                var timings: List<CueTiming> = emptyList()
-
-                if (narrationOn && cues.isNotEmpty()) {
-                    _state.value = ExportState.Preparing("آماده‌سازی موتور صدا…")
-                    try {
-                        val opened = NarrationEngines.open(appContext, request.options.voiceName)
-                        val engine = opened.synth
-                        tts = engine
-                        opened.warning?.let { warnings += it }
-                        engine.setSpeechRate(request.options.speechRate)
-
-                        val wavs = ArrayList<WavAudio>()
-                        val durations = ArrayList<Int>()
-                        val wordsList = ArrayList<List<WordTiming>?>()
-                        for ((i, cue) in cues.withIndex()) {
-                            ensureActive()
-                            _state.value = ExportState.Preparing("ساخت صدای روایت… ${i + 1} از ${cues.size}")
-                            val spoken = PersianText.normalizeForSpeech(cue.text).ifBlank { cue.text.trim() }
-                            val wavFile = File(workDir, "utt_$i.wav")
-                            val clip = engine.synthesize(spoken, wavFile)
-                            val dur = clip.wav.durationMs
-                            if (dur <= 0) throw TtsException("فایل صدای جمله ${i + 1} خالی بود.")
-                            wavs += clip.wav
-                            durations += dur
-                            val fromEngine = if (spoken == cue.text.trim()) {
-                                NarrationTiming.wordsFromRanges(cue.text, clip.ranges, dur, clip.wav.sampleRate)
-                            } else {
-                                emptyList()
-                            }
-                            wordsList += fromEngine.ifEmpty { null }
-                        }
-                        when (val schedule = NarrationTiming.schedule(cues, durations, spec.durationSeconds, wordsList)) {
-                            is ScheduleResult.DoesNotFit -> throw NarrationFitException(schedule.message)
-                            is ScheduleResult.Ok -> {
-                                timings = schedule.timings
-                                clips = schedule.timings.mapIndexed { idx, t ->
-                                    PcmClip(t.audioStartMs, wavs[idx])
-                                }
-                                if (schedule.adjusted) {
-                                    warnings += "برای جلوگیری از هم‌پوشانی صدا، شروع بعضی جمله‌ها کمی دیرتر شد."
-                                }
-                            }
-                        }
-                        audioReady = true
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: NarrationFitException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        warnings += "صداگذاری انجام نشد: ${e.message ?: e.javaClass.simpleName}؛ ویدیو بی‌صدا ساخته شد."
-                        audioReady = false
-                        clips = emptyList()
-                        timings = emptyList()
-                    } finally {
-                        try { tts?.shutdown() } catch (_: Exception) {}
-                        tts = null
-                    }
-                }
-                ensureActive()
-
-                // ---- 2. Subtitle timings: real measured durations, or display-only estimates if audio failed ----
-                if (timings.isEmpty() && cues.isNotEmpty() && narrationOn) {
-                    timings = NarrationTiming.estimateTimings(cues, spec.durationSeconds, request.options.speechRate)
-                    if (audioReady) warnings += "زمان‌بندی زیرنویس تقریبی است."
-                }
-                val fontCss = loadFontCss()
+                val options = request.options
+                val style = options.style
+                val sceneRenderer = SceneRenderers.forStyle(style)
+                val timings: List<CueTiming> = SceneTimeline.toCues(request.timings)
+                val subtitlesOn = options.subtitlesEnabled
+                val fontCss = loadFontCss(appContext)
                 val overlayJs = if (subtitlesOn && timings.isNotEmpty()) {
                     SubtitleOverlay.buildJs(
-                        timings = timings,
-                        style = request.options.subtitleStyle,
+                        cues = timings,
+                        settings = options.subtitleSettings(),
                         aspect = spec.aspect,
                         fontCss = fontCss,
                     )
                 } else ""
+                if (subtitlesOn && timings.isEmpty()) {
+                    warnings += "زیرنویس متنی برای این پروژه پیدا نشد."
+                }
 
-                // ---- 3. Video frames: logical-size WebView -> exact integer upscale -> H.264 ----
+                // ---- 1. Video frames ----
                 _state.value = ExportState.Preparing("آماده‌سازی صفحه…")
-                val logicalW = spec.aspect.logicalWidth
-                val logicalH = spec.aspect.logicalHeight
-                val factor = spec.aspect.integerScale
-                if (!FrameScaler.isExactIntegerScale(logicalW, logicalH, spec.width, spec.height)) {
-                    throw IllegalStateException("اندازه منطقی با اندازه خروجی مقیاس صحیح ندارد.")
+                val pixelScale = sceneRenderer.requiresPixelScaling
+                val renderW: Int
+                val renderH: Int
+                val factor: Int
+                if (pixelScale) {
+                    renderW = spec.aspect.logicalWidth
+                    renderH = spec.aspect.logicalHeight
+                    factor = spec.aspect.integerScale
+                    if (!FrameScaler.isExactIntegerScale(renderW, renderH, spec.width, spec.height)) {
+                        throw IllegalStateException("اندازه منطقی با اندازه خروجی مقیاس صحیح ندارد.")
+                    }
+                } else {
+                    renderW = spec.width
+                    renderH = spec.height
+                    factor = 1
                 }
                 val r = WebViewFrameRenderer(host)
                 renderer = r
-                r.prepare(request.html, logicalW, logicalH, overlayJs, expectedDurationSeconds = spec.durationSeconds.toDouble())
+                r.prepare(
+                    html = request.html,
+                    width = renderW,
+                    height = renderH,
+                    overlayJs = overlayJs,
+                    expectedDurationSeconds = spec.durationSeconds.toDouble(),
+                    style = style,
+                )
                 ensureActive()
                 _state.value = ExportState.Preparing("آماده‌سازی کدک ویدیو…")
                 val enc = VideoFrameEncoder(spec.width, spec.height, spec.fps, videoTemp)
                 encoder = enc
                 withContext(Dispatchers.Default) { enc.start() }
                 val total = spec.totalFrames
-                val small = Bitmap.createBitmap(logicalW, logicalH, Bitmap.Config.ARGB_8888)
-                val full = Bitmap.createBitmap(spec.width, spec.height, Bitmap.Config.ARGB_8888)
-                val smallPixels = IntArray(logicalW * logicalH)
+                val frame = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
+                val full = if (pixelScale) Bitmap.createBitmap(spec.width, spec.height, Bitmap.Config.ARGB_8888) else null
+                val pixels = IntArray(renderW * renderH)
                 val health = FrameHealth(staleWarnFrames = spec.fps * 4)
                 val coverFrame = (request.metadata.coverTimeSeconds * spec.fps).roundToInt().coerceIn(0, total - 1)
                 var coverPixels: IntArray? = null
@@ -262,24 +206,29 @@ class ExportManager(context: Context) {
                 for (i in 0 until total) {
                     ensureActive()
                     val t = Timebase.seekTime(i, spec.fps, spec.durationSeconds)
-                    r.drawFrame(t, small)
+                    r.drawFrame(t, frame)
                     ensureActive()
-                    small.getPixels(smallPixels, 0, logicalW, 0, 0, logicalW, logicalH)
-                    val check = health.check(smallPixels, logicalW, logicalH)
+                    frame.getPixels(pixels, 0, renderW, 0, 0, renderW, renderH)
+                    val check = health.check(pixels, renderW, renderH)
                     blankRun = if (check.blank) blankRun + 1 else 0
                     if (blankRun >= spec.fps) {
                         throw IllegalStateException(
-                            "صفحه در ثانیه ${"%.1f".format(java.util.Locale.US, t)} بیش از یک ثانیه تصویر خالی کشید. کد انیمیشن را بررسی کنید.",
+                            "صفحه در ثانیه ${String.format(java.util.Locale.US, "%.1f", t)} بیش از یک ثانیه تصویر خالی کشید. کد انیمیشن را بررسی کنید.",
                         )
                     }
-                    val upscaled = FrameScaler.upscale(smallPixels, logicalW, logicalH, factor)
-                    if (i == coverFrame) coverPixels = upscaled.copyOf()
-                    full.setPixels(upscaled, 0, spec.width, 0, 0, spec.width, spec.height)
-                    withContext(Dispatchers.Default) { enc.encodeFrame(full, i) }
+                    if (pixelScale && full != null) {
+                        val upscaled = FrameScaler.upscale(pixels, renderW, renderH, factor)
+                        if (i == coverFrame) coverPixels = upscaled.copyOf()
+                        full.setPixels(upscaled, 0, spec.width, 0, 0, spec.width, spec.height)
+                        withContext(Dispatchers.Default) { enc.encodeFrame(full, i) }
+                    } else {
+                        if (i == coverFrame) coverPixels = pixels.copyOf()
+                        withContext(Dispatchers.Default) { enc.encodeFrame(frame, i) }
+                    }
                     _state.value = ExportState.Running(i + 1, total, Timebase.progressPercent(i + 1, total))
                 }
-                small.recycle()
-                full.recycle()
+                frame.recycle()
+                full?.recycle()
                 if (health.frames > 0 && health.blankFrames == health.frames) {
                     throw IllegalStateException("همه فریم‌ها خالی بودند؛ انیمیشن چیزی رسم نکرده است.")
                 }
@@ -295,31 +244,46 @@ class ExportManager(context: Context) {
                     throw IllegalStateException("فایل ویدیو معتبر نیست (ترک تصویری پیدا نشد).")
                 }
 
-                // ---- 4. Audio: narration + ducked chiptune music + SFX, loudness ~ -14 LUFS, AAC ----
+                // ---- 2. Independent audio: music + SFX mixdown, loudness ~ -14 LUFS, AAC ----
                 var outputTemp = videoTemp
                 var hasAudio = false
-                if (audioReady && clips.isNotEmpty()) {
+                val audioWanted = options.musicEnabled || options.sfxEnabled
+                if (audioWanted) {
                     _state.value = ExportState.Preparing("ترکیب صدا با ویدیو…")
                     try {
                         ensureActive()
                         val totalMs = spec.durationSeconds * 1000
+                        val sceneStarts = SceneTimeline.toCues(request.timings).map { it.startMs }
                         val mixed = withContext(Dispatchers.Default) {
-                            buildFinalAudio(clips, timings, totalMs, request.options)
+                            AudioMixdown.build(
+                                totalMs = totalMs,
+                                musicEnabled = options.musicEnabled,
+                                sfxEnabled = options.sfxEnabled,
+                                musicVolume = options.musicVolume,
+                                sampleRate = MusicSfx.SAMPLE_RATE,
+                                normalize = true,
+                                style = style,
+                                sceneStartsMs = sceneStarts,
+                            )
                         }
                         ensureActive()
-                        withContext(Dispatchers.Default) {
-                            AudioPcmEncoder(audioTemp, MusicSfx.SAMPLE_RATE, bitrate = 128_000).encode(mixed)
-                            Mp4Muxer.merge(videoTemp, audioTemp, finalTemp)
+                        if (mixed.isEmpty()) {
+                            warnings += "صدای خروجی خالی بود؛ ویدیو بی‌صدا ساخته شد."
+                        } else {
+                            withContext(Dispatchers.Default) {
+                                AudioPcmEncoder(audioTemp, MusicSfx.SAMPLE_RATE, bitrate = 128_000).encode(mixed)
+                                Mp4Muxer.merge(videoTemp, audioTemp, finalTemp)
+                            }
+                            ensureActive()
+                            if (!finalTemp.exists() || finalTemp.length() < 1024L) {
+                                error("فایل ترکیبی ساخته نشد.")
+                            }
+                            if (!hasTrack(finalTemp, "video/") || !hasTrack(finalTemp, "audio/")) {
+                                error("ترک تصویری یا صوتی در فایل نهایی پیدا نشد.")
+                            }
+                            outputTemp = finalTemp
+                            hasAudio = true
                         }
-                        ensureActive()
-                        if (!finalTemp.exists() || finalTemp.length() < 1024L) {
-                            error("فایل ترکیبی ساخته نشد.")
-                        }
-                        if (!hasTrack(finalTemp, "video/") || !hasTrack(finalTemp, "audio/")) {
-                            error("ترک تصویری یا صوتی در فایل نهایی پیدا نشد.")
-                        }
-                        outputTemp = finalTemp
-                        hasAudio = true
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
@@ -330,7 +294,7 @@ class ExportManager(context: Context) {
                     }
                 }
 
-                // ---- 5. Save MP4, SRT and cover ----
+                // ---- 3. Save MP4, SRT and cover ----
                 _state.value = ExportState.Preparing("ذخیره در گالری…")
                 val stamp = System.currentTimeMillis()
                 val name = OutputNaming.fileName(spec.aspect, stamp)
@@ -370,6 +334,12 @@ class ExportManager(context: Context) {
                     }
                 }
 
+                val source = when {
+                    !hasAudio -> "silent"
+                    options.musicEnabled && options.sfxEnabled -> "music+sfx"
+                    options.musicEnabled -> "music"
+                    else -> "sfx"
+                }
                 _state.value = ExportState.Done(
                     uri = uri,
                     displayPath = path,
@@ -382,7 +352,7 @@ class ExportManager(context: Context) {
                     title = request.metadata.title,
                     description = request.metadata.description,
                     hashtags = request.metadata.hashtags,
-                    source = if (hasAudio) "voice+music" else "silent",
+                    source = source,
                     projectId = projectId,
                 )
             } catch (e: CancellationException) {
@@ -392,7 +362,6 @@ class ExportManager(context: Context) {
                 try { encoder?.abort() } catch (_: Exception) {}
                 _state.value = ExportState.Failed(friendlyError(e))
             } finally {
-                try { tts?.shutdown() } catch (_: Exception) {}
                 try { renderer?.release() } catch (_: Exception) {}
                 renderer = null
                 try { workDir.deleteRecursively() } catch (_: Exception) {}
@@ -410,31 +379,6 @@ class ExportManager(context: Context) {
     fun reset() {
         if (job?.isActive != true) _state.value = ExportState.Idle
     }
-
-    private fun loadFontCss(): String {
-        return try {
-            val bytes = appContext.assets.open("noqte.woff2").use { it.readBytes() }
-            val b64 = Base64.getEncoder().encodeToString(bytes)
-            PixelEngine.fontFaceCss(b64)
-        } catch (e: Exception) {
-            ""
-        }
-    }
-
-    /** Builds the final mono PCM: narration + ducked chiptune music + SFX, normalized to -14 LUFS. */
-    private fun buildFinalAudio(
-        clips: List<PcmClip>,
-        timings: List<CueTiming>,
-        totalMs: Int,
-        options: ExportOptions,
-    ): ShortArray = AudioMixdown.build(
-        clips = clips,
-        timings = timings,
-        totalMs = totalMs,
-        musicEnabled = options.musicEnabled,
-        sfxEnabled = options.sfxEnabled,
-        musicVolume = options.musicVolume,
-    )
 
     private fun hasTrack(file: File, mimePrefix: String): Boolean {
         val extractor = MediaExtractor()
@@ -462,5 +406,33 @@ class ExportManager(context: Context) {
 
     companion object {
         private const val TAG = "PixelExporter"
+
+        /** Subtitle font faces (Vazirmatn) embedded as base64 TTF from assets/fonts. */
+        fun loadFontCss(context: Context): String {
+            val regular = readFont(context, "fonts/vazirmatn_regular.ttf")
+            val bold = readFont(context, "fonts/vazirmatn_bold.ttf")
+            if (regular == null && bold == null) return SubtitleOverlay.DEFAULT_FONT_CSS
+            val sb = StringBuilder()
+            if (regular != null) {
+                sb.append("@font-face{font-family:\"Vazirmatn\";src:url(data:font/ttf;base64,")
+                sb.append(regular)
+                sb.append(") format(\"truetype\");font-weight:400;font-display:block;}")
+            }
+            if (bold != null) {
+                sb.append("@font-face{font-family:\"Vazirmatn\";src:url(data:font/ttf;base64,")
+                sb.append(bold)
+                sb.append(") format(\"truetype\");font-weight:700 900;font-display:block;}")
+            }
+            return sb.toString()
+        }
+
+        private fun readFont(context: Context, assetPath: String): String? {
+            return try {
+                val bytes = context.assets.open(assetPath).use { it.readBytes() }
+                Base64.getEncoder().encodeToString(bytes)
+            } catch (e: Exception) {
+                null
+            }
+        }
     }
 }

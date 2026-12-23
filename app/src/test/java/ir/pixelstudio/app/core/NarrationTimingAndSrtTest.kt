@@ -2,227 +2,286 @@ package ir.pixelstudio.app.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NarrationTimingAndSrtTest {
 
-    // --- Word timing ---
+    private fun scene(subtitle: String, visual: String = "تصویر", duration: Double? = null, start: Double? = null, end: Double? = null) =
+        ScriptScene(subtitle = subtitle, visual = visual, durationSeconds = duration, startSeconds = start, endSeconds = end)
 
     @Test
-    fun splitWordsProportional_equalLengthsShareTimeEqually() {
-        val words = NarrationTiming.splitWordsProportional("سلام دنیا", 1000)
-        assertEquals(2, words.size)
-        assertEquals("سلام", words[0].text)
-        assertEquals(0, words[0].startMs)
-        assertEquals(500, words[0].endMs)
-        assertEquals("دنیا", words[1].text)
-        assertEquals(500, words[1].startMs)
-        assertEquals(1000, words[1].endMs)
+    fun timeline_equalSplitCoversWholeDurationContiguously() {
+        val timings = SceneTimeline.build(listOf(scene("اول"), scene("دوم"), scene("سوم")), 30.0)
+        assertEquals(3, timings.size)
+        assertEquals(0, timings[0].startMs)
+        assertEquals(timings[0].endMs, timings[1].startMs)
+        assertEquals(timings[1].endMs, timings[2].startMs)
+        assertEquals(30_000, timings[2].endMs)
+        assertEquals(listOf(0, 1, 2), timings.map { it.index })
+        assertEquals(listOf(10_000, 10_000, 10_000), timings.map { it.durationMs })
     }
 
     @Test
-    fun splitWordsProportional_usesCharacterLengths() {
-        // lengths 1, 2, 3 -> total 6
-        val words = NarrationTiming.splitWordsProportional("ا اب ابج", 1000)
-        assertEquals(3, words.size)
-        assertEquals(0, words[0].startMs)
-        assertEquals(166, words[0].endMs)
-        assertEquals(166, words[1].startMs)
-        assertEquals(500, words[1].endMs)
-        assertEquals(500, words[2].startMs)
-        assertEquals(1000, words[2].endMs)
+    fun timeline_fractionalDurationGoesToLastScene() {
+        val timings = SceneTimeline.build(listOf(scene("الف"), scene("ب"), scene("ج")), 10.0)
+        assertEquals(10_000, timings.last().endMs)
+        assertEquals(3_333, timings[0].durationMs)
+        assertEquals(3_333, timings[1].durationMs)
+        assertEquals(3_334, timings[2].durationMs)
+        for (i in 1 until timings.size) assertEquals(timings[i - 1].endMs, timings[i].startMs)
     }
 
     @Test
-    fun splitWordsProportional_emptyTextOrZeroDurationGivesEmpty() {
-        assertTrue(NarrationTiming.splitWordsProportional("   ", 1000).isEmpty())
-        assertTrue(NarrationTiming.splitWordsProportional("سلام", 0).isEmpty())
+    fun timeline_explicitDurationsActAsWeights() {
+        val timings = SceneTimeline.build(listOf(scene("کوتاه", duration = 1.0), scene("بلند", duration = 3.0)), 20.0)
+        assertEquals(5_000, timings[0].durationMs)
+        assertEquals(15_000, timings[1].durationMs)
+        assertEquals(20_000, timings.last().endMs)
     }
 
     @Test
-    fun wordsFromRanges_usesEngineCharRangesAndFrames() {
-        val text = "سلام دنیا"
-        // "سلام" = 0..4, "دنیا" = 5..9 at 1000 Hz -> frame 500 is 500ms.
-        val spans = listOf(RangeSpan(0, 4, 0), RangeSpan(5, 9, 500))
-        val words = NarrationTiming.wordsFromRanges(text, spans, durationMs = 1200, sampleRate = 1000)
-        assertEquals(2, words.size)
-        assertEquals("سلام", words[0].text)
-        assertEquals(0, words[0].startMs)
-        assertEquals(500, words[0].endMs)
-        assertEquals("دنیا", words[1].text)
-        assertEquals(500, words[1].startMs)
-        assertEquals(1200, words[1].endMs)
-    }
-
-    @Test
-    fun wordsFromRanges_badSpansFallBackToEmpty() {
-        assertTrue(NarrationTiming.wordsFromRanges("سلام", emptyList(), 1000, 22050).isEmpty())
-        assertTrue(NarrationTiming.wordsFromRanges("سلام", listOf(RangeSpan(0, 99, 0)), 1000, 22050).isEmpty())
-    }
-
-    // --- Schedule rules ---
-
-    @Test
-    fun schedule_usesRealDurationsFromWav() {
-        val cues = listOf(NarrationCue(0.0, "جمله اول"), NarrationCue(2.0, "جمله دوم"))
-        val result = NarrationTiming.schedule(cues, listOf(1800, 1500), totalDurationSeconds = 10)
-        assertTrue(result is ScheduleResult.Ok)
-        val t = (result as ScheduleResult.Ok).timings
-        assertEquals(2, t.size)
-        assertEquals(0, t[0].startMs)
-        assertEquals(1800, t[0].endMs)
-        assertEquals(1800, t[0].audioDurationMs)
-        assertEquals(2000, t[1].startMs)
-        assertEquals(3500, t[1].endMs)
-        assertEquals(3500, t[1].audioStartMs + t[1].audioDurationMs)
-        assertFalse(result.adjusted)
-    }
-
-    @Test
-    fun schedule_longerThanGap_pushesNextStartAndNeverOverlaps() {
-        // Sentence 1 real audio (2.5s) is longer than the gap to sentence 2 (2.0s).
-        val cues = listOf(NarrationCue(0.0, "الف"), NarrationCue(2.0, "ب"))
-        val result = NarrationTiming.schedule(cues, listOf(2500, 1000), totalDurationSeconds = 10)
-        val ok = result as ScheduleResult.Ok
-        val t = ok.timings
-        assertEquals(0, t[0].startMs)
-        assertEquals(2500, t[0].endMs)
-        assertEquals(2500, t[1].startMs - NarrationTiming.MIN_GAP_MS)
-        assertTrue(t[1].startMs >= t[0].endMs)
-        assertEquals(t[1].startMs + 1000, t[1].endMs)
-        assertTrue(ok.adjusted)
-    }
-
-    @Test
-    fun schedule_failsWhenClipWouldBeCutAtVideoEnd() {
-        val cues = listOf(NarrationCue(9.0, "جمله آخر"))
-        val result = NarrationTiming.schedule(cues, listOf(3000), totalDurationSeconds = 10)
-        assertTrue(result is ScheduleResult.DoesNotFit)
-        val fail = result as ScheduleResult.DoesNotFit
-        assertEquals(12000, fail.neededMs)
-        assertEquals(10000, fail.totalMs)
-        assertEquals(0, fail.failedCueIndex)
-        assertTrue(fail.message.contains("کوتاه‌تر"))
-    }
-
-    @Test
-    fun schedule_exactFitIsAllowed() {
-        val cues = listOf(NarrationCue(0.0, "دقیق"))
-        val result = NarrationTiming.schedule(cues, listOf(10000), totalDurationSeconds = 10)
-        val t = (result as ScheduleResult.Ok).timings
-        assertEquals(0, t[0].startMs)
-        assertEquals(10000, t[0].endMs)
-        assertEquals(10000, t[0].audioPlayableMs(10000))
-    }
-
-    @Test
-    fun schedule_skipsEmptyTextAndFailsForCueAtVideoEnd() {
-        val cues = listOf(
-            NarrationCue(0.0, "اول"),
-            NarrationCue(3.0, "   "),
-            NarrationCue(10.0, "بعد از پایان"),
+    fun timeline_explicitStartEndUsed() {
+        val timings = SceneTimeline.build(
+            listOf(scene("یک", start = 0.0, end = 2.0), scene("دو", start = 2.0, end = 6.0)),
+            8.0,
         )
-        val result = NarrationTiming.schedule(cues, listOf(1000, 1000, 1000), totalDurationSeconds = 10)
-        assertTrue(result is ScheduleResult.DoesNotFit)
-        val ok = NarrationTiming.schedule(listOf(NarrationCue(0.0, "اول"), NarrationCue(3.0, "   ")), listOf(1000), 10)
-        assertEquals(1, (ok as ScheduleResult.Ok).timings.size)
-        assertEquals("اول", ok.timings[0].text)
+        assertEquals(2_666, timings[0].durationMs)
+        assertEquals(5_334, timings[1].durationMs)
+        assertEquals(8_000, timings.last().endMs)
     }
 
     @Test
-    fun schedule_missingDurationUsesEstimate() {
-        val cues = listOf(NarrationCue(0.0, "یک جمله کوتاه فارسی"))
-        val result = NarrationTiming.schedule(cues, emptyList(), totalDurationSeconds = 10)
-        val t = (result as ScheduleResult.Ok).timings
-        assertEquals(1, t.size)
-        val expected = NarrationTiming.estimateDurationMs("یک جمله کوتاه فارسی", 1.0f)
-        assertEquals(expected, t[0].audioDurationMs)
-        assertEquals(expected, t[0].endMs)
+    fun timeline_mixedExplicitAndImplicitFallsBackToEqualSplit() {
+        val timings = SceneTimeline.build(listOf(scene("یک", duration = 2.0), scene("دو")), 6.0)
+        assertEquals(3_000, timings[0].durationMs)
+        assertEquals(3_000, timings[1].durationMs)
     }
 
     @Test
-    fun schedule_usesProvidedWordTimingsWhenAvailable() {
-        val cues = listOf(NarrationCue(1.0, "سلام دنیا"))
-        val words = listOf(WordTiming("سلام", 0, 300), WordTiming("دنیا", 300, 800))
-        val result = NarrationTiming.schedule(cues, listOf(800), 10, listOf(words))
-        val t = (result as ScheduleResult.Ok).timings
-        assertEquals(words, t[0].words)
+    fun timeline_minimumDurationPerScene() {
+        val timings = SceneTimeline.build(listOf(scene("یک"), scene("دو"), scene("سه")), 0.5)
+        assertEquals(SceneTimeline.MIN_SCENE_MS * 3, timings.last().endMs)
+        assertTrue(timings.all { it.durationMs >= SceneTimeline.MIN_SCENE_MS })
     }
 
     @Test
-    fun estimateTimings_areBackToBackWithoutOverlapAndClampedToEnd() {
-        val cues = listOf(NarrationCue(0.0, "جمله اول کوتاه"), NarrationCue(0.0, "جمله دوم کوتاه"))
-        val t = NarrationTiming.estimateTimings(cues, 10, 1.0f)
-        assertEquals(2, t.size)
-        assertEquals(0, t[0].startMs)
-        assertEquals(t[0].endMs + NarrationTiming.MIN_GAP_MS, t[1].startMs)
-        assertTrue(t[1].endMs <= 10000)
-        val short = NarrationTiming.estimateTimings(listOf(NarrationCue(0.0, "یک جمله خیلی خیلی طولانی برای ویدیوی کوتاه")), 1, 0.8f)
-        assertTrue(short.isNotEmpty())
-        assertTrue(short.last().endMs <= 1000)
+    fun timeline_emptyScenesGiveEmptyTimings() {
+        assertTrue(SceneTimeline.build(emptyList(), 30.0).isEmpty())
     }
 
     @Test
-    fun estimateDuration_getSlowerWithHigherSpeechRateAndHasMinimum() {
-        val text = "این یک جمله آزمایشی برای سنجش سرعت گفتار است."
-        val normal = NarrationTiming.estimateDurationMs(text, 1.0f)
-        val fast = NarrationTiming.estimateDurationMs(text, 1.4f)
-        val slow = NarrationTiming.estimateDurationMs(text, 0.8f)
-        assertTrue(fast < normal)
-        assertTrue(slow > normal)
-        assertEquals(NarrationTiming.MIN_ESTIMATE_MS, NarrationTiming.estimateDurationMs("ا", 1.0f))
-        assertEquals(0, NarrationTiming.estimateDurationMs("  ", 1.0f))
-    }
-
-    // --- SRT ---
-
-    @Test
-    fun srtFormatTime_isHHMMSSCommaMillis() {
-        assertEquals("00:00:00,000", SrtBuilder.formatTime(0))
-        assertEquals("00:00:01,250", SrtBuilder.formatTime(1250))
-        assertEquals("00:01:02,003", SrtBuilder.formatTime(62_003))
-        assertEquals("01:02:03,456", SrtBuilder.formatTime(3_723_456))
-        assertEquals("00:00:00,000", SrtBuilder.formatTime(-5))
+    fun timeline_wordTimingsAreInsideScene() {
+        val timings = SceneTimeline.build(listOf(scene("سلام دنیای زیبا"), scene("پایان")), 10.0)
+        val words = timings[0].words
+        assertEquals(listOf("سلام", "دنیای", "زیبا"), words.map { it.text })
+        for (w in words) {
+            assertTrue(w.startMs >= timings[0].startMs)
+            assertTrue(w.endMs > w.startMs)
+            assertTrue(w.endMs <= timings[0].endMs)
+        }
+        assertEquals(words.last().endMs, timings[0].endMs)
     }
 
     @Test
-    fun srtBuild_hasNumberTimingAndRtlMark() {
-        val cues = listOf(NarrationCue(0.0, "جمله اول"), NarrationCue(2.5, "جمله دوم"))
-        val timings = (NarrationTiming.schedule(cues, listOf(2000, 1500), totalDurationSeconds = 10) as ScheduleResult.Ok).timings
-        val srt = SrtBuilder.build(timings)
-        val expected = "1\n" +
-            "00:00:00,000 --> 00:00:02,000\n" +
-            "\u200Fجمله اول\n" +
-            "\n" +
-            "2\n" +
-            "00:00:02,500 --> 00:00:04,000\n" +
-            "\u200Fجمله دوم\n" +
-            "\n"
-        assertEquals(expected, srt)
-        assertTrue(srt.contains("\u200F"))
-    }
-
-    @Test
-    fun srtBuild_skipsInvalidAndRenumbers() {
+    fun toCues_dropsBlankAndZeroLength() {
         val timings = listOf(
-            CueTiming(0, 0, 0, 0, "صفر", emptyList()),
-            CueTiming(500, 1500, 500, 1000, "معتبر", emptyList()),
-            CueTiming(2000, 3000, 2000, 1000, "   ", emptyList()),
-            CueTiming(4000, 5500, 4000, 1500, "دومی", emptyList()),
+            SceneTiming(0, "اول", startMs = 0, endMs = 1000),
+            SceneTiming(1, "   ", startMs = 1000, endMs = 2000),
+            SceneTiming(2, "دوم", startMs = 2000, endMs = 2000),
+            SceneTiming(3, "سوم", startMs = 2000, endMs = 3000, highlight = "سوم"),
         )
-        val srt = SrtBuilder.build(timings)
-        assertTrue(srt.startsWith("1\n00:00:00,500 --> 00:00:01,500\n\u200Fمعتبر\n\n2\n"))
-        assertFalse(srt.contains("00:00:00,000 --> 00:00:00,000"))
-        assertFalse(srt.contains("00:00:02,000 -->"))
-        assertTrue(srt.contains("2\n00:00:04,000 --> 00:00:05,500\n\u200Fدومی"))
-        assertEquals(2, Regex("""^\d+$""", RegexOption.MULTILINE).findAll(srt).count())
+        val cues = SceneTimeline.toCues(timings)
+        assertEquals(2, cues.size)
+        assertEquals("اول", cues[0].text)
+        assertEquals("سوم", cues[1].text)
+        assertEquals("سوم", cues[1].highlight)
+        assertEquals(2000, cues[1].startMs)
+        assertEquals(3000, cues[1].endMs)
     }
 
     @Test
-    fun srtFileName_replacesMp4Extension() {
-        assertEquals("PixelStudio_20261222_183000_9x16.srt", SrtBuilder.srtFileName("PixelStudio_20261222_183000_9x16.mp4"))
-        assertEquals("clip.srt", SrtBuilder.srtFileName("clip"))
-        assertEquals("CLIP.srt", SrtBuilder.srtFileName("CLIP.MP4"))
+    fun parse_acceptsFencedJsonAndLegacyNarrationKey() {
+        val fenced = """
+            ```json
+            {"title":"عنوان","scenes":[{"narration":"خط اول","visual":"شکل"},{"subtitle":"خط دوم","visual":"شکل ۲"}],"hashtags":["#الف"," "]}
+            ```
+        """.trimIndent()
+        val plan = ScriptValidator.parse(fenced)
+        assertNotNull(plan)
+        plan!!
+        assertEquals("عنوان", plan.title)
+        assertEquals(2, plan.scenes.size)
+        assertEquals("خط اول", plan.scenes[0].subtitle)
+        assertEquals("خط دوم", plan.scenes[1].subtitle)
+        assertEquals(listOf("#الف"), plan.hashtags)
+        assertEquals(listOf("خط اول", "خط دوم"), plan.allSubtitles)
+    }
+
+    @Test
+    fun parse_returnsEmptyPlanOnJunkAndValidateReportsErrors() {
+        for (junk in listOf("", "not json at all")) {
+            assertNull(ScriptValidator.parse(junk))
+            assertNull(ScriptValidator.decode(junk))
+        }
+        for (junk in listOf("{}", "{\"unexpected\":true}")) {
+            val empty = ScriptValidator.parse(junk)
+            assertNotNull(empty)
+            assertTrue(empty!!.scenes.isEmpty())
+            assertTrue(ScriptValidator.validate(empty).isNotEmpty())
+            assertNull(ScriptValidator.decode(junk))
+        }
+    }
+
+    @Test
+    fun validate_reportsMissingFields() {
+        val blankTitle = ScriptValidator.validate(ScriptPlan(title = " ", scenes = listOf(scene("یک"), scene("دو"))))
+        assertTrue(blankTitle.any { it.contains("عنوان") })
+        val tooFew = ScriptValidator.validate(ScriptPlan(title = "ت", scenes = listOf(scene("یک"))))
+        assertTrue(tooFew.any { it.contains("حداقل") })
+        val tooMany = ScriptValidator.validate(ScriptPlan(title = "ت", scenes = List(13) { scene("صحنه $it") }))
+        assertTrue(tooMany.any { it.contains("بیشتر از") })
+        val blankSub = ScriptValidator.validate(ScriptPlan(title = "ت", scenes = listOf(scene(" "), scene("دو"))))
+        assertTrue(blankSub.any { it.contains("زیرنویس صحنه 1") })
+        val longSub = ScriptValidator.validate(ScriptPlan(title = "ت", scenes = listOf(scene("ا".repeat(161)), scene("دو"))))
+        assertTrue(longSub.any { it.contains("طولانی") })
+        val blankVisual = ScriptValidator.validate(ScriptPlan(title = "ت", scenes = listOf(scene("یک", visual = ""), scene("دو"))))
+        assertTrue(blankVisual.any { it.contains("تصویر صحنه 1") })
+    }
+
+    @Test
+    fun validate_acceptsWellFormedPlan() {
+        val plan = ScriptPlan(title = "عنوان", scenes = listOf(scene("یک"), scene("دو")))
+        assertTrue(ScriptValidator.validate(plan).isEmpty())
+    }
+
+    @Test
+    fun validateScene_checksSingleScene() {
+        assertTrue(ScriptValidator.validateScene(scene("یک")).isEmpty())
+        assertTrue(ScriptValidator.validateScene(scene("")).any { it.contains("زیرنویس") })
+        assertTrue(ScriptValidator.validateScene(scene("ا".repeat(161))).any { it.contains("طولانی") })
+        assertTrue(ScriptValidator.validateScene(scene("یک", visual = " ")).any { it.contains("تصویر") })
+    }
+
+    @Test
+    fun parseScene_acceptsLegacyNarrationAndRejectsJunk() {
+        val s = ScriptValidator.parseScene("{\"narration\":\"خط\",\"visual\":\"شکل\"}")
+        assertNotNull(s)
+        assertEquals("خط", s!!.subtitle)
+        assertEquals("شکل", s.visual)
+        assertNull(ScriptValidator.parseScene("junk"))
+        assertNull(ScriptValidator.parseScene(""))
+    }
+
+    @Test
+    fun extractJson_findsObjectInText() {
+        assertEquals("{\"a\":1}", ScriptValidator.extractJson("prefix {\"a\":1} suffix"))
+        assertNull(ScriptValidator.extractJson("no object"))
+    }
+
+    @Test
+    fun encodeDecode_roundTrip() {
+        val plan = ScriptPlan(title = "ت", scenes = listOf(scene("یک"), scene("دو")), hashtags = listOf("#ت"))
+        val encoded = ScriptValidator.encode(plan)
+        val decoded = ScriptValidator.decode(encoded)
+        assertEquals(plan, decoded)
+        assertNull(ScriptValidator.decode(""))
+        assertNull(ScriptValidator.decode("junk"))
+        assertNull(ScriptValidator.decode("{\"title\":\"ت\"}"))
+    }
+
+    @Test
+    fun encodeDecodeTimings_roundTripAndInvalid() {
+        val timings = SceneTimeline.build(listOf(scene("یک"), scene("دو")), 25.0)
+        val encoded = ScriptValidator.encodeTimings(timings)
+        assertEquals(timings, ScriptValidator.decodeTimings(encoded))
+        assertTrue(ScriptValidator.decodeTimings("").isEmpty())
+        assertTrue(ScriptValidator.decodeTimings("junk").isEmpty())
+    }
+
+    @Test
+    fun metadata_pixelArtDefaultsAndHashtags() {
+        val plan = ScriptPlan(
+            title = "فتوسنتز",
+            scenes = listOf(scene("اول"), scene("دوم")),
+            hashtags = listOf("گیاه ", "#علم"),
+        )
+        val meta = MetadataBuilder.build(plan, VideoStyle.PIXEL_ART)
+        assertEquals("فتوسنتز", meta.title)
+        assertEquals(1.0, meta.coverTimeSeconds, 0.0001)
+        assertTrue(meta.hashtags.contains("#پیکسل_آرت"))
+        assertFalse(meta.hashtags.contains("#موشن_گرافیک"))
+        assertTrue(meta.hashtags.contains("#گیاه_"))
+        assertTrue(meta.hashtags.contains("#علم"))
+        assertTrue(meta.hashtags.contains("#آموزش_علمی"))
+        assertTrue(meta.hashtags.contains("#ویدیو_کوتاه"))
+        assertEquals(meta.hashtags.size, meta.hashtags.distinct().size)
+        assertTrue(meta.description.contains("اول دوم"))
+        assertTrue(meta.description.contains("#پیکسل_آرت"))
+        assertTrue(meta.hashtags.all { it.startsWith("#") })
+    }
+
+    @Test
+    fun metadata_motionGraphicsAndFallbackTitle() {
+        val plan = ScriptPlan(title = " ", scenes = listOf(scene("اول"), scene("دوم")))
+        val meta = MetadataBuilder.build(plan, VideoStyle.MOTION_GRAPHICS)
+        assertEquals("ویدیوی آموزشی", meta.title)
+        assertTrue(meta.hashtags.contains("#موشن_گرافیک"))
+        assertFalse(meta.hashtags.contains("#پیکسل_آرت"))
+        assertTrue(meta.description.contains("#موشن_گرافیک"))
+    }
+
+    @Test
+    fun metadata_titleIsLimitedTo80Chars() {
+        val plan = ScriptPlan(title = "ت".repeat(120), scenes = listOf(scene("الف"), scene("ب")))
+        assertEquals(80, MetadataBuilder.build(plan).title.length)
+    }
+
+    @Test
+    fun srt_formatTime() {
+        assertEquals("00:00:00,000", SrtBuilder.formatTime(0))
+        assertEquals("00:00:01,500", SrtBuilder.formatTime(1500))
+        assertEquals("01:02:03,004", SrtBuilder.formatTime(3_723_004))
+        assertEquals("00:00:00,000", SrtBuilder.formatTime(-10))
+    }
+
+    @Test
+    fun srt_buildSkipsInvalidAndRenumbers() {
+        val cues = listOf(
+            CueTiming(0, 1500, "سلام"),
+            CueTiming(1500, 2000, "   "),
+            CueTiming(2000, 2000, "صفر"),
+            CueTiming(2000, 3500, "دنیا"),
+        )
+        val srt = SrtBuilder.build(cues)
+        val expected = "1\n00:00:00,000 --> 00:00:01,500\n\u200Fسلام\n\n" +
+            "2\n00:00:02,000 --> 00:00:03,500\n\u200Fدنیا\n\n"
+        assertEquals(expected, srt)
+        assertFalse(srt.contains("3\n"))
+        assertFalse(srt.contains("صفر"))
+    }
+
+    @Test
+    fun srt_buildSplitsMultiLineAndAddsRtlMark() {
+        val srt = SrtBuilder.build(listOf(CueTiming(0, 1000, "خط اول\nخط دوم")))
+        assertEquals("1\n00:00:00,000 --> 00:00:01,000\n\u200Fخط اول\n\u200Fخط دوم\n\n", srt)
+    }
+
+    @Test
+    fun srt_fileNameReplacesMp4Extension() {
+        assertEquals("video.srt", SrtBuilder.srtFileName("video.mp4"))
+        assertEquals("video.srt", SrtBuilder.srtFileName("video.MP4"))
+        assertEquals("video.srt", SrtBuilder.srtFileName("video"))
+        assertEquals("a.b.srt", SrtBuilder.srtFileName("a.b.mp4"))
+    }
+
+    @Test
+    fun srt_buildFromScenesUsesSceneTimeline() {
+        val timings = SceneTimeline.build(listOf(scene("اول"), scene("دوم")), 10.0)
+        val srt = SrtBuilder.buildFromScenes(timings)
+        assertTrue(srt.contains("1\n00:00:00,000 --> 00:00:05,000\n\u200Fاول"))
+        assertTrue(srt.contains("2\n00:00:05,000 --> 00:00:10,000\n\u200Fدوم"))
     }
 }

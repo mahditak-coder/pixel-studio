@@ -2,8 +2,8 @@ package ir.pixelstudio.app.core
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.log10
-import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -119,34 +119,59 @@ object Loudness {
     }
 }
 
-/** Options controlling the original chiptune music and SFX mixed under the narration. */
+/** Options controlling the music and SFX mixed under the picture. */
 data class MusicOptions(
     val enabled: Boolean = true,
     val sfxEnabled: Boolean = true,
     val volume: Float = 0.20f,
     val seed: Int = 7,
+    val style: VideoStyle = VideoStyle.PIXEL_ART,
 )
 
 /**
- * Original 16-bit style music and sound effects generated on the phone. No samples, no assets,
- * no third-party audio. Deterministic for a given duration and seed.
+ * Original music and sound effects generated on the phone. No samples, no assets,
+ * no third-party audio, no speech. Deterministic for a given duration and seed.
+ * - PIXEL_ART: fast 8-bit chiptune.
+ * - MOTION_GRAPHICS: smooth pad chords with a slow arpeggio.
  */
 object MusicSfx {
     const val SAMPLE_RATE = 44100
     private val chordRoots = intArrayOf(57, 53, 60, 55) // A3, F3, C4, G3 (MIDI)
     private val chordMinor = booleanArrayOf(true, false, true, false)
+    private val motionRoots = intArrayOf(48, 55, 57, 53) // C3, G3, A3, F3 (MIDI)
+    private val motionMinor = booleanArrayOf(false, false, true, false)
 
     private fun midiToFreq(midi: Int): Double = 440.0 * 2.0.pow((midi - 69) / 12.0)
 
-    private fun square(phase: Double, duty: Double = 0.5): Double = if ((phase - kotlin.math.floor(phase)) < duty) 1.0 else -1.0
+    private fun square(phase: Double, duty: Double = 0.5): Double = if ((phase - floor(phase)) < duty) 1.0 else -1.0
     private fun triangle(phase: Double): Double {
-        val p = phase - kotlin.math.floor(phase)
+        val p = phase - floor(phase)
+        return 4.0 * abs(p - 0.5) - 1.0
+    }
+    private fun softSine(phase: Double): Double = sin(2.0 * PI * phase)
+    private fun softTri(phase: Double): Double {
+        val p = phase - floor(phase)
         return 4.0 * abs(p - 0.5) - 1.0
     }
 
-    /** Generates a mono music bed (0.0..1.0 scale) for the whole video. */
-    fun renderMusic(totalDurationMs: Int, sampleRate: Int = SAMPLE_RATE, seed: Int = 7, level: Double = 0.5): ShortArray {
+    /** Generates a mono music bed (0.0..1.0 scale) for the whole video in the given style. */
+    fun renderMusic(
+        totalDurationMs: Int,
+        sampleRate: Int = SAMPLE_RATE,
+        seed: Int = 7,
+        level: Double = 0.5,
+        style: VideoStyle = VideoStyle.PIXEL_ART,
+    ): ShortArray {
         if (totalDurationMs <= 0) return ShortArray(0)
+        val raw = when (style) {
+            VideoStyle.PIXEL_ART -> renderPixelMusic(totalDurationMs, sampleRate, seed)
+            VideoStyle.MOTION_GRAPHICS -> renderMotionMusic(totalDurationMs, sampleRate)
+        }
+        val scale = level.coerceIn(0.0, 1.0)
+        return ShortArray(raw.size) { i -> (raw[i] * scale * 32767.0).roundToInt().coerceIn(-32767, 32767).toShort() }
+    }
+
+    private fun renderPixelMusic(totalDurationMs: Int, sampleRate: Int, seed: Int): DoubleArray {
         val total = ((totalDurationMs.toLong() * sampleRate) / 1000L).toInt()
         val out = DoubleArray(total)
         val bpm = 112.0
@@ -164,7 +189,6 @@ object MusicSfx {
             val startSample = (t * sampleRate).toInt().coerceIn(0, total)
             val lenSeconds = step * 0.92
             val lenSamples = (lenSeconds * sampleRate).toInt().coerceAtMost(total - startSample)
-            // Melody uses a fixed pentatonic pattern over the chord, with small deterministic variation.
             val pattern = intArrayOf(0, third, 7, third, 12, 7, third, 7)
             val offset = if (minor) 0 else 12
             val semitone = root + offset - 12 + pattern[stepInBar % pattern.size]
@@ -201,12 +225,80 @@ object MusicSfx {
             t += step
             noteIndex++
         }
-        val scale = level.coerceIn(0.0, 1.0)
-        return ShortArray(total) { i -> (out[i] * scale * 32767.0).roundToInt().coerceIn(-32767, 32767).toShort() }
+        return out
     }
 
-    /** Short chiptune cue (e.g. at a scene change or the end). */
-    fun renderSfx(kind: String, sampleRate: Int = SAMPLE_RATE): ShortArray {
+    private fun renderMotionMusic(totalDurationMs: Int, sampleRate: Int): DoubleArray {
+        val total = ((totalDurationMs.toLong() * sampleRate) / 1000L).toInt()
+        val out = DoubleArray(total)
+        val bpm = 84.0
+        val beat = 60.0 / bpm
+        val bar = beat * 4.0
+        val step = beat / 2.0
+        val arpPattern = intArrayOf(0, 7, 12, 16, 12, 7)
+        var t = 0.0
+        while (t < totalDurationMs / 1000.0) {
+            val barIndex = (t / bar).toInt()
+            val root = motionRoots[barIndex % motionRoots.size]
+            val minor = motionMinor[barIndex % motionMinor.size]
+            val third = if (minor) 3 else 4
+            val startSample = (t * sampleRate).toInt().coerceIn(0, total)
+            val lenSeconds = step * 1.05
+            val lenSamples = (lenSeconds * sampleRate).toInt().coerceAtMost(total - startSample)
+            val stepInBar = ((t - barIndex * bar) / step).roundToInt()
+            // Slow arpeggio with a soft triangle wave.
+            val arpNote = root + 12 + arpPattern[stepInBar % arpPattern.size]
+            val arpFreq = midiToFreq(arpNote)
+            val arpVol = if (stepInBar % 2 == 0) 0.12 else 0.08
+            for (i in 0 until lenSamples) {
+                val ts = i.toDouble() / sampleRate
+                val env = when {
+                    ts < 0.03 -> ts / 0.03
+                    ts > lenSeconds - 0.12 -> (lenSeconds - ts) / 0.12
+                    else -> 1.0
+                }.coerceIn(0.0, 1.0)
+                out[startSample + i] += softTri(arpFreq * ts) * arpVol * env
+            }
+            // Pad chord (root, third, fifth) on each bar with slow attack.
+            if (stepInBar == 0) {
+                val padLen = (bar * 1.02 * sampleRate).toInt().coerceAtMost(total - startSample)
+                val notes = intArrayOf(root, root + third, root + 7)
+                for (i in 0 until padLen) {
+                    val ts = i.toDouble() / sampleRate
+                    val env = when {
+                        ts < 0.25 -> ts / 0.25
+                        ts > bar - 0.3 -> ((bar - ts) / 0.3).coerceAtLeast(0.0)
+                        else -> 1.0
+                    }.coerceIn(0.0, 1.0)
+                    var v = 0.0
+                    for ((n, midi) in notes.withIndex()) {
+                        val f = midiToFreq(midi)
+                        v += softSine(f * ts) * 0.09 + softSine(f * 2.0 * ts + n * 0.3) * 0.02
+                    }
+                    out[startSample + i] += v * env
+                }
+            }
+            // Soft bass pulse on each beat.
+            if (stepInBar % 2 == 0) {
+                val bassFreq = midiToFreq(root - 12)
+                val bassLen = (beat * 0.85 * sampleRate).toInt().coerceAtMost(total - startSample)
+                for (i in 0 until bassLen) {
+                    val ts = i.toDouble() / sampleRate
+                    val env = when {
+                        ts < 0.04 -> ts / 0.04
+                        ts > beat * 0.85 - 0.15 -> ((beat * 0.85 - ts) / 0.15).coerceAtLeast(0.0)
+                        else -> 1.0
+                    }.coerceIn(0.0, 1.0)
+                    out[startSample + i] += softSine(bassFreq * ts) * 0.20 * env
+                }
+            }
+            t += step
+        }
+        return out
+    }
+
+    /** Short cue (e.g. at a scene change, the start or the end) in the given style. */
+    fun renderSfx(kind: String, sampleRate: Int = SAMPLE_RATE, style: VideoStyle = VideoStyle.PIXEL_ART): ShortArray {
         val freqA = when (kind) {
             "end" -> 880.0
             "start" -> 523.25
@@ -217,14 +309,17 @@ object MusicSfx {
             "start" -> 783.99
             else -> 987.77
         }
-        val length = (if (kind == "end") 0.42 else 0.18) * sampleRate
-        val out = ShortArray(length.toInt())
+        val length = ((if (kind == "end") 0.42 else 0.18) * sampleRate).toInt()
+        val out = ShortArray(length)
         for (i in out.indices) {
             val ts = i.toDouble() / sampleRate
-            val firstHalf = ts < 0.07
-            val freq = if (firstHalf) freqA else freqB
+            val freq = if (ts < 0.07) freqA else freqB
             val env = (1.0 - ts / (out.size.toDouble() / sampleRate)).coerceIn(0.0, 1.0)
-            out[i] = (square(freq * ts) * 0.22 * env * 32767.0).roundToInt().coerceIn(-32767, 32767).toShort()
+            val wave = when (style) {
+                VideoStyle.PIXEL_ART -> square(freq * ts)
+                VideoStyle.MOTION_GRAPHICS -> softSine(freq * ts) * 0.85 + softSine(freq * 2.0 * ts) * 0.15
+            }
+            out[i] = (wave * 0.22 * env * 32767.0).roundToInt().coerceIn(-32767, 32767).toShort()
         }
         return out
     }
@@ -232,19 +327,15 @@ object MusicSfx {
     private object PseudoNoise {
         fun next(seed: Int): Double {
             val x = sin((seed * 12.9898 + 78.233)) * 43758.5453
-            val f = x - kotlin.math.floor(x)
+            val f = x - floor(x)
             return f * 2.0 - 1.0
         }
     }
 }
 
-/** Mixes narration with ducked music and SFX, then normalizes to about -14 LUFS. */
+/** Mixes the music bed and the SFX cues, limits the peak and normalizes to -14 LUFS. */
 object AudioProduction {
-    /**
-     * @param duckGain per-sample gain for music (1.0 = full, lower while narration plays)
-     */
     fun mix(
-        narration: ShortArray,
         music: ShortArray,
         sfxClips: List<Pair<Int, ShortArray>>,
         totalSamples: Int,
@@ -252,108 +343,74 @@ object AudioProduction {
         targetLufs: Double = Loudness.TARGET_LUFS,
         normalize: Boolean = true,
     ): ShortArray {
+        if (totalSamples <= 0) return ShortArray(0)
         val acc = DoubleArray(totalSamples)
-        for (i in 0 until minOf(totalSamples, narration.size)) acc[i] += narration[i].toDouble()
         for (i in 0 until minOf(totalSamples, music.size)) acc[i] += music[i].toDouble()
         for ((startSample, clip) in sfxClips) {
             if (startSample < 0 || startSample >= totalSamples) continue
             val limit = minOf(clip.size, totalSamples - startSample)
             for (i in 0 until limit) acc[startSample + i] += clip[i].toDouble()
         }
-        val pre = ShortArray(totalSamples) { i -> acc[i].roundToInt().coerceIn(-32768, 32767).toShort() }
+        // Soft limiter above 0.85 of full scale, then hard clamp.
+        val threshold = 0.85 * 32767.0
+        val ceiling = 0.97 * 32767.0
+        val pre = ShortArray(totalSamples) { i ->
+            val v = acc[i]
+            val a = abs(v)
+            val limited = if (a > threshold) {
+                val over = a - threshold
+                val room = ceiling - threshold
+                val t = (room * (over / (over + room))).let { it }
+                val sign = if (v < 0) -1.0 else 1.0
+                sign * (threshold + t)
+            } else v
+            limited.roundToInt().coerceIn(-32768, 32767).toShort()
+        }
         return if (normalize) Loudness.normalize(pre, sampleRate, targetLufs) else pre
-    }
-
-    /**
-     * Per-sample music ducking envelope: 1.0 in silence, [duckLevel] while a narration clip plays,
-     * with smooth [rampMs] fades so the music does not jump. Pure and testable.
-     */
-    fun duckEnvelope(
-        clips: List<PcmClip>,
-        totalSamples: Int,
-        sampleRate: Int,
-        duckLevel: Double = 0.35,
-        rampMs: Int = 80,
-    ): DoubleArray {
-        val env = DoubleArray(totalSamples) { 1.0 }
-        if (totalSamples <= 0 || sampleRate <= 0) return env
-        val ramp = ((rampMs.toLong() * sampleRate) / 1000L).toInt().coerceAtLeast(1)
-        val floorLevel = duckLevel.coerceIn(0.0, 1.0)
-        // Build speech activity mask, then smooth it.
-        val speech = BooleanArray(totalSamples)
-        for (clip in clips) {
-            val start = ((clip.startMs.toLong() * sampleRate) / 1000L).toInt()
-            val len = ((clip.audio.durationMs.toLong() * sampleRate) / 1000L).toInt().coerceAtLeast(0)
-            val end = (start + len).coerceAtMost(totalSamples)
-            for (i in max(0, start) until end) speech[i] = true
-        }
-        // Smooth: simple moving average of window `ramp` with look-ahead/look-behind around edges.
-        var activeCount = 0
-        val window = ramp
-        for (i in 0 until minOf(totalSamples, window)) if (speech[i]) activeCount++
-        for (i in 0 until totalSamples) {
-            if (i + window < totalSamples && speech[i + window]) activeCount++
-            if (i - 1 >= 0 && speech[i - 1]) activeCount--
-            val activity = activeCount.toDouble() / window
-            val target = 1.0 - activity * (1.0 - floorLevel)
-            env[i] = target.coerceIn(floorLevel, 1.0)
-        }
-        // Smooth with a one-pole low pass to avoid clicks.
-        val alpha = 1.0 / ramp
-        var prev = env[0]
-        for (i in 0 until totalSamples) {
-            prev = prev + alpha * (env[i] - prev)
-            env[i] = prev
-        }
-        return env
-    }
-
-    fun applyDuck(music: ShortArray, envelope: DoubleArray): ShortArray {
-        val n = minOf(music.size, envelope.size)
-        return ShortArray(music.size) { i ->
-            if (i < n) (music[i] * envelope[i]).roundToInt().coerceIn(-32768, 32767).toShort() else music[i]
-        }
     }
 }
 
-/** Builds the complete final audio mix: narration + ducked chiptune music + SFX, normalized to -14 LUFS. */
+/**
+ * Builds the complete final audio mix: music bed + SFX cues in the video style,
+ * normalized to about -14 LUFS. There is no speech or narration.
+ * Returns an empty array when both music and SFX are off.
+ */
 object AudioMixdown {
     fun build(
-        clips: List<PcmClip>,
-        timings: List<CueTiming>,
         totalMs: Int,
         musicEnabled: Boolean,
         sfxEnabled: Boolean,
         musicVolume: Float,
         sampleRate: Int = MusicSfx.SAMPLE_RATE,
         normalize: Boolean = true,
+        style: VideoStyle = VideoStyle.PIXEL_ART,
+        sceneStartsMs: List<Int> = emptyList(),
+        seed: Int = 7,
     ): ShortArray {
+        if (totalMs <= 0 || sampleRate <= 0) return ShortArray(0)
+        if (!musicEnabled && !sfxEnabled) return ShortArray(0)
         val totalSamples = ((totalMs.toLong() * sampleRate) / 1000L).toInt()
-        val narrationMix = PcmMixer.mix(clips, totalMs, sampleRate)
         var music = ShortArray(0)
         if (musicEnabled && musicVolume > 0.001f) {
-            val raw = MusicSfx.renderMusic(totalMs, sampleRate, seed = 7, level = 1.0)
+            val raw = MusicSfx.renderMusic(totalMs, sampleRate, seed = seed, level = 1.0, style = style)
             val vol = musicVolume.coerceIn(0f, 1f)
-            val scaled = ShortArray(raw.size) { (raw[it] * vol).roundToInt().coerceIn(-32768, 32767).toShort() }
-            val envelope = AudioProduction.duckEnvelope(clips, totalSamples, sampleRate, duckLevel = 0.35)
-            music = AudioProduction.applyDuck(scaled, envelope)
+            music = ShortArray(raw.size) { (raw[it] * vol).roundToInt().coerceIn(-32768, 32767).toShort() }
         }
         val sfxClips = ArrayList<Pair<Int, ShortArray>>()
         if (sfxEnabled) {
             fun scaledSfx(kind: String, gain: Double = 0.55): ShortArray {
-                val s = MusicSfx.renderSfx(kind, sampleRate)
+                val s = MusicSfx.renderSfx(kind, sampleRate, style)
                 return ShortArray(s.size) { (s[it] * gain).roundToInt().coerceIn(-32768, 32767).toShort() }
             }
             sfxClips += 0 to scaledSfx("start")
-            timings.drop(1).forEach { t ->
-                val sample = ((t.startMs.toLong() * sampleRate) / 1000L).toInt()
-                sfxClips += sample to scaledSfx("start")
+            sceneStartsMs.filter { it > 0 && it < totalMs }.forEach { ms ->
+                val sample = ((ms.toLong() * sampleRate) / 1000L).toInt()
+                sfxClips += sample to scaledSfx("scene")
             }
             val endStart = ((totalMs - 500L).coerceAtLeast(0L) * sampleRate / 1000L).toInt()
             sfxClips += endStart to scaledSfx("end")
         }
         return AudioProduction.mix(
-            narration = narrationMix,
             music = music,
             sfxClips = sfxClips,
             totalSamples = totalSamples,
