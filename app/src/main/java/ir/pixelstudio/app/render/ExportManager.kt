@@ -7,9 +7,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
-import ir.pixelstudio.app.audio.AndroidTtsEngine
-import ir.pixelstudio.app.audio.TTS_ENGINE_MISSING_HELP
-import ir.pixelstudio.app.audio.TTS_FA_VOICE_MISSING_HELP
+import ir.pixelstudio.app.audio.NarrationEngines
+import ir.pixelstudio.app.audio.NarrationSynth
 import ir.pixelstudio.app.audio.TtsException
 import ir.pixelstudio.app.core.AudioMixdown
 import ir.pixelstudio.app.core.CueTiming
@@ -141,7 +140,7 @@ class ExportManager(context: Context) {
             val audioTemp = File(workDir, "audio.m4a")
             val finalTemp = File(workDir, "final.mp4")
             var encoder: VideoFrameEncoder? = null
-            var tts: AndroidTtsEngine? = null
+            var tts: NarrationSynth? = null
             val warnings = ArrayList<String>()
             try {
                 val parsed = NarrationParser.parse(request.html)
@@ -163,31 +162,12 @@ class ExportManager(context: Context) {
                 var timings: List<CueTiming> = emptyList()
 
                 if (narrationOn && cues.isNotEmpty()) {
-                    _state.value = ExportState.Preparing("آماده‌سازی موتور صدای گوشی…")
+                    _state.value = ExportState.Preparing("آماده‌سازی موتور صدا…")
                     try {
-                        val engine = AndroidTtsEngine(appContext)
+                        val opened = NarrationEngines.open(appContext, request.options.voiceName)
+                        val engine = opened.synth
                         tts = engine
-                        val connected = withContext(Dispatchers.Main) { engine.connect() }
-                        if (!connected) throw TtsException(TTS_ENGINE_MISSING_HELP)
-
-                        val chosenVoice = request.options.voiceName.trim()
-                        if (chosenVoice.isEmpty() && !engine.isFaAvailable()) {
-                            throw TtsException(TTS_FA_VOICE_MISSING_HELP)
-                        }
-                        if (!engine.applyVoice(chosenVoice)) {
-                            if (chosenVoice.isEmpty()) {
-                                throw TtsException("صدای پیش‌فرض فارسی روی گوشی فعال نشد. $TTS_FA_VOICE_MISSING_HELP")
-                            }
-                            throw TtsException(
-                                "صدای انتخاب‌شده «$chosenVoice» روی گوشی پیدا نشد. در بخش «صدا و زیرنویس» صدای دیگری انتخاب کنید.",
-                            )
-                        }
-                        if (chosenVoice.isNotEmpty()) {
-                            val v = engine.voices().firstOrNull { it.name == chosenVoice }
-                            if (v != null && !v.locale.language.equals("fa", true)) {
-                                warnings += "صدای انتخاب‌شده فارسی نیست (${v.locale.toLanguageTag()})؛ تلفظ فارسی ممکن است درست نباشد."
-                            }
-                        }
+                        opened.warning?.let { warnings += it }
                         engine.setSpeechRate(request.options.speechRate)
 
                         val wavs = ArrayList<WavAudio>()
@@ -198,7 +178,7 @@ class ExportManager(context: Context) {
                             _state.value = ExportState.Preparing("ساخت صدای روایت… ${i + 1} از ${cues.size}")
                             val spoken = PersianText.normalizeForSpeech(cue.text).ifBlank { cue.text.trim() }
                             val wavFile = File(workDir, "utt_$i.wav")
-                            val clip = engine.synthesizeToFile(spoken, wavFile)
+                            val clip = engine.synthesize(spoken, wavFile)
                             val dur = clip.wav.durationMs
                             if (dur <= 0) throw TtsException("فایل صدای جمله ${i + 1} خالی بود.")
                             wavs += clip.wav

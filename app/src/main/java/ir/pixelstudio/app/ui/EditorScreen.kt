@@ -92,10 +92,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import ir.pixelstudio.app.R
 import ir.pixelstudio.app.audio.AndroidTtsEngine
 import ir.pixelstudio.app.audio.MeasureResult
+import ir.pixelstudio.app.audio.NEURAL_ENGINE_UNAVAILABLE_HELP
 import ir.pixelstudio.app.audio.NarrationMeasurer
+import ir.pixelstudio.app.audio.NarrationVoices
+import ir.pixelstudio.app.audio.NeuralTtsEngine
 import ir.pixelstudio.app.audio.PreviewAudioPlayer
 import ir.pixelstudio.app.audio.TTS_ENGINE_MISSING_HELP
 import ir.pixelstudio.app.audio.TTS_FA_VOICE_MISSING_HELP
+import ir.pixelstudio.app.audio.TtsException
 import ir.pixelstudio.app.core.AspectRatio
 import ir.pixelstudio.app.core.ContractValidator
 import ir.pixelstudio.app.core.GenerationManager
@@ -123,7 +127,10 @@ import ir.pixelstudio.app.render.ExportRequest
 import ir.pixelstudio.app.render.ExportState
 import ir.pixelstudio.app.security.SecretStore
 import ir.pixelstudio.app.security.SettingsStore
+import ir.pixelstudio.app.tts.NeuralVoiceModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -199,15 +206,29 @@ fun EditorScreen(
     var measureStage by remember { mutableStateOf<String?>(null) }
     var measureError by remember { mutableStateOf<String?>(null) }
 
-    // --- Local TTS engine for "play sample" in the audio sheet ---
+    // --- Local narration engines for "play sample" in the audio sheet ---
     val previewTts = remember { AndroidTtsEngine(context) }
     var ttsReady by remember { mutableStateOf<Boolean?>(null) }
+    var neuralReady by remember { mutableStateOf<Boolean?>(null) }
     var ttsVoices by remember { mutableStateOf<List<Voice>>(emptyList()) }
     var ttsFaAvailable by remember { mutableStateOf(false) }
     var ttsMessage by remember { mutableStateOf<String?>(null) }
+    var sampleBusy by remember { mutableStateOf(false) }
+    var sampleJob by remember { mutableStateOf<Job?>(null) }
+    var sampleGeneration by remember { mutableIntStateOf(0) }
     val previewAudio = remember { PreviewAudioPlayer() }
 
+    fun stopSample() {
+        sampleGeneration += 1
+        sampleJob?.cancel()
+        sampleJob = null
+        sampleBusy = false
+        previewTts.stop()
+        previewAudio.stop()
+    }
+
     LaunchedEffect(Unit) {
+        neuralReady = withContext(Dispatchers.IO) { NeuralVoiceModel.isAvailable(context) }
         val ok = previewTts.connect()
         ttsReady = ok
         if (ok) {
@@ -217,6 +238,7 @@ fun EditorScreen(
     }
     DisposableEffect(Unit) {
         onDispose {
+            sampleJob?.cancel()
             previewTts.shutdown()
             previewAudio.release()
         }
@@ -688,7 +710,7 @@ fun EditorScreen(
                                 onClick = {
                                     playing = false
                                     previewAudio.stop()
-                                    previewTts.stop()
+                                    stopSample()
                                     saveProject(ProjectOps.setNarrationOn(project, !narrationMode.narrationOn, now()))
                                 },
                                 enabled = !genState.running,
@@ -844,21 +866,20 @@ fun EditorScreen(
         AudioSheet(
             project = project,
             ttsReady = ttsReady,
+            neuralReady = neuralReady,
             ttsVoices = ttsVoices,
             ttsFaAvailable = ttsFaAvailable,
             ttsMessage = ttsMessage,
+            sampleBusy = sampleBusy,
             onPickVoice = { name ->
                 saveProject(project.copy(voiceName = name, timingsJson = "", updatedAt = now()))
                 previewClips = null
-                previewTts.stop()
-                if (ttsReady == true) {
-                    val ok = previewTts.applyVoice(name)
+                stopSample()
+                ttsMessage = null
+                if (!NarrationVoices.isNeuralSelection(name) && ttsReady == true) {
+                    val ok = previewTts.applyVoice(NarrationVoices.androidVoiceName(name))
                     previewTts.setSpeechRate(project.speechRate)
-                    ttsMessage = when {
-                        ok -> null
-                        name.isBlank() -> TTS_FA_VOICE_MISSING_HELP
-                        else -> "صدای انتخاب‌شده روی گوشی پیدا نشد."
-                    }
+                    if (!ok) ttsMessage = "صدای انتخاب‌شده روی گوشی پیدا نشد."
                 }
             },
             onRateChange = { rate ->
@@ -866,23 +887,53 @@ fun EditorScreen(
                 previewClips = null
             },
             onPlaySample = {
-                if (ttsReady != true) {
-                    ttsMessage = TTS_ENGINE_MISSING_HELP
-                } else {
-                    val sample = plan?.scenes?.firstOrNull { it.narration.isNotBlank() }?.narration?.trim()
-                        ?: "سلام. این نمونه صدای روایت پیکسل استودیو است."
-                    when {
-                        project.voiceName.isBlank() && !ttsFaAvailable -> ttsMessage = TTS_FA_VOICE_MISSING_HELP
-                        !previewTts.applyVoice(project.voiceName) -> ttsMessage = if (project.voiceName.isBlank()) {
-                            TTS_FA_VOICE_MISSING_HELP
+                stopSample()
+                val gen = sampleGeneration
+                sampleBusy = true
+                sampleJob = scope.launch {
+                    try {
+                        val sample = plan?.scenes?.firstOrNull { it.narration.isNotBlank() }?.narration?.trim()
+                            ?: "سلام. این نمونه صدای روایت پیکسل استودیو است."
+                        val voice = project.voiceName.trim()
+                        val useNeural = NarrationVoices.isNeuralSelection(voice) && neuralReady == true
+                        if (useNeural) {
+                            ttsMessage = "در حال ساخت نمونه صدا…"
+                            val engine = NeuralTtsEngine(context)
+                            try {
+                                if (!engine.connect()) throw TtsException(NEURAL_ENGINE_UNAVAILABLE_HELP)
+                                engine.setSpeechRate(project.speechRate)
+                                val clip = engine.synthesize(sample, File(context.cacheDir, "tts_sample.wav"))
+                                ttsMessage = null
+                                previewAudio.playWav(clip.wav)
+                            } finally {
+                                engine.shutdown()
+                            }
+                        } else if (ttsReady != true) {
+                            ttsMessage = TTS_ENGINE_MISSING_HELP
+                        } else if (voice == NarrationVoices.NEURAL) {
+                            ttsMessage = NEURAL_ENGINE_UNAVAILABLE_HELP
                         } else {
-                            "صدای انتخاب‌شده روی گوشی پیدا نشد. صدای دیگری انتخاب کنید."
+                            val androidVoice = NarrationVoices.androidVoiceName(voice)
+                            when {
+                                androidVoice.isEmpty() && !ttsFaAvailable -> ttsMessage = TTS_FA_VOICE_MISSING_HELP
+                                !previewTts.applyVoice(androidVoice) -> ttsMessage = if (androidVoice.isEmpty()) {
+                                    TTS_FA_VOICE_MISSING_HELP
+                                } else {
+                                    "صدای انتخاب‌شده روی گوشی پیدا نشد. صدای دیگری انتخاب کنید."
+                                }
+                                else -> {
+                                    previewTts.setSpeechRate(project.speechRate)
+                                    ttsMessage = null
+                                    previewTts.speak(sample)
+                                }
+                            }
                         }
-                        else -> {
-                            previewTts.setSpeechRate(project.speechRate)
-                            ttsMessage = null
-                            previewTts.speak(sample)
-                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        ttsMessage = e.message ?: "ساخت نمونه صدا ناموفق بود."
+                    } finally {
+                        if (sampleGeneration == gen) sampleBusy = false
                     }
                 }
             },
@@ -894,7 +945,7 @@ fun EditorScreen(
             onMusicVolume = { v -> saveProject(project.copy(musicVolume = v, updatedAt = now())) },
             onDismiss = {
                 showAudioSheet = false
-                previewTts.stop()
+                stopSample()
             },
         )
     }
@@ -1405,9 +1456,11 @@ private fun DoneCard(
 private fun AudioSheet(
     project: Project,
     ttsReady: Boolean?,
+    neuralReady: Boolean?,
     ttsVoices: List<Voice>,
     ttsFaAvailable: Boolean,
     ttsMessage: String?,
+    sampleBusy: Boolean,
     onPickVoice: (String) -> Unit,
     onRateChange: (Float) -> Unit,
     onPlaySample: () -> Unit,
@@ -1434,22 +1487,41 @@ private fun AudioSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("صدا، موسیقی و زیرنویس", style = MaterialTheme.typography.titleMedium)
-            MutedText("روایت با موتور صدای خود گوشی و بدون اینترنت ساخته می‌شود.")
-            when (ttsReady) {
-                null -> MutedText("در حال بررسی موتور صدای گوشی…")
-                false -> ErrorCard(TTS_ENGINE_MISSING_HELP)
-                true -> {
+            MutedText("روایت بدون اینترنت ساخته می‌شود: با صدای فارسی همراه برنامه، و در صورت نبود آن با موتور صدای گوشی.")
+            val checking = ttsReady == null || neuralReady == null
+            val neuralOk = neuralReady == true
+            val androidOk = ttsReady == true
+            if (checking) {
+                MutedText("در حال آماده‌سازی موتور صدا…")
+            } else if (!neuralOk && !androidOk) {
+                ErrorCard(TTS_ENGINE_MISSING_HELP)
+            } else {
+                if (!neuralOk) {
+                    MutedText("مدل صدای فارسی آفلاین در این نسخه در دسترس نیست؛ روایت با موتور صدای گوشی ساخته می‌شود.")
+                } else if (!androidOk) {
+                    MutedText("موتور صدای گوشی در دسترس نیست؛ فقط صدای فارسی آفلاین همراه برنامه فهرست شده است.")
+                }
+                if (neuralOk) {
+                    MutedText("صدای فارسی آفلاین همراه برنامه")
+                    SelectRow(
+                        text = NarrationVoices.NEURAL_LABEL,
+                        selected = NarrationVoices.isNeuralSelection(project.voiceName),
+                        secondary = "بدون اینترنت",
+                        onClick = { onPickVoice("") },
+                    )
+                }
+                if (androidOk) {
                     if (!ttsFaAvailable) ErrorCard(TTS_FA_VOICE_MISSING_HELP)
                     val faVoices = ttsVoices.filter { it.locale.language.equals("fa", true) }
                         .sortedBy { if (it.isNetworkConnectionRequired) 1 else 0 }
                     val otherVoices = ttsVoices.filter { !it.locale.language.equals("fa", true) }
                         .sortedWith(compareBy({ if (it.isNetworkConnectionRequired) 1 else 0 }, { it.locale.toLanguageTag() }, { it.name }))
-                    MutedText("صدا")
+                    MutedText("صدای گوشی")
                     SelectRow(
-                        text = "صدای پیش‌فرض فارسی (fa-IR)",
-                        selected = project.voiceName.isBlank(),
+                        text = NarrationVoices.SYSTEM_DEFAULT_LABEL,
+                        selected = project.voiceName == NarrationVoices.SYSTEM_DEFAULT,
                         secondary = if (ttsFaAvailable) null else "روی گوشی فعال نیست",
-                        onClick = { onPickVoice("") },
+                        onClick = { onPickVoice(NarrationVoices.SYSTEM_DEFAULT) },
                     )
                     faVoices.forEach { v ->
                         SelectRow(
@@ -1470,23 +1542,24 @@ private fun AudioSheet(
                             )
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text("سرعت صدا: ${faDigits(String.format(Locale.US, "%.2f", sheetRate))}×", style = MaterialTheme.typography.bodyMedium)
-                    Slider(
-                        value = sheetRate,
-                        onValueChange = { sheetRate = ((it * 20f).roundToInt() / 20f).coerceIn(0.8f, 1.4f) },
-                        onValueChangeFinished = { onRateChange(sheetRate) },
-                        valueRange = 0.8f..1.4f,
-                        steps = 11,
-                    )
-                    OutlinedButton(
-                        onClick = onPlaySample,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                    ) { Text("پخش نمونه صدا") }
-                    ttsMessage?.let { MutedText(it) }
                 }
+                Spacer(Modifier.height(4.dp))
+                Text("سرعت صدا: ${faDigits(String.format(Locale.US, "%.2f", sheetRate))}×", style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = sheetRate,
+                    onValueChange = { sheetRate = ((it * 20f).roundToInt() / 20f).coerceIn(0.8f, 1.4f) },
+                    onValueChangeFinished = { onRateChange(sheetRate) },
+                    valueRange = 0.8f..1.4f,
+                    steps = 11,
+                )
+                OutlinedButton(
+                    onClick = onPlaySample,
+                    enabled = !sampleBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) { Text(if (sampleBusy) "در حال ساخت نمونه صدا…" else "پخش نمونه صدا") }
+                ttsMessage?.let { MutedText(it) }
             }
 
             Text("زیرنویس", style = MaterialTheme.typography.bodyMedium)

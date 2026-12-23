@@ -24,8 +24,9 @@ sealed interface MeasureResult {
 }
 
 /**
- * Stage 2 of the pipeline: synthesize every scene of the reviewed script with the phone's TTS
- * and measure the REAL WAV durations before the animation is generated.
+ * Stage 2 of the pipeline: synthesize every scene of the reviewed script with the selected
+ * narration engine (bundled offline neural voice, with Android system TTS as fallback) and
+ * measure the REAL WAV durations before the animation is generated.
  * Timings are scheduled without overlap or cut-off; if the narration does not fit, measurement fails.
  * Device behaviour (TTS engine, voice, WAV files) is UNVERIFIED on a real phone.
  */
@@ -39,19 +40,10 @@ class NarrationMeasurer(private val context: Context) {
         workDir: File,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
     ): MeasureResult = withContext(Dispatchers.Main) {
-        val engine = AndroidTtsEngine(context)
+        if (plan.scenes.isEmpty()) return@withContext MeasureResult.Failure("سناریو هیچ صحنه‌ای ندارد.")
+        val opened = NarrationEngines.open(context, voiceName)
+        val engine = opened.synth
         try {
-            if (plan.scenes.isEmpty()) return@withContext MeasureResult.Failure("سناریو هیچ صحنه‌ای ندارد.")
-            if (!engine.connect()) return@withContext MeasureResult.Failure(TTS_ENGINE_MISSING_HELP)
-            if (voiceName.isBlank() && !engine.isFaAvailable()) {
-                return@withContext MeasureResult.Failure(TTS_FA_VOICE_MISSING_HELP)
-            }
-            if (!engine.applyVoice(voiceName)) {
-                return@withContext MeasureResult.Failure(
-                    if (voiceName.isBlank()) "صدای پیش‌فرض فارسی روی گوشی فعال نشد. $TTS_FA_VOICE_MISSING_HELP"
-                    else "صدای انتخاب‌شده «$voiceName» روی گوشی پیدا نشد. صدای دیگری انتخاب کنید.",
-                )
-            }
             engine.setSpeechRate(speechRate)
             workDir.mkdirs()
             val cues = plan.scenes.map { NarrationCue(0.0, it.narration.trim()) }
@@ -63,7 +55,7 @@ class NarrationMeasurer(private val context: Context) {
                 onProgress(i + 1, plan.scenes.size)
                 val spoken = PersianText.normalizeForSpeech(scene.narration).ifBlank { scene.narration.trim() }
                 val wavFile = File(workDir, "measure_$i.wav")
-                val clip = engine.synthesizeToFile(spoken, wavFile)
+                val clip = engine.synthesize(spoken, wavFile)
                 val dur = clip.wav.durationMs
                 if (dur <= 0) return@withContext MeasureResult.Failure("صدای صحنه ${i + 1} خالی بود.")
                 wavs += clip.wav
