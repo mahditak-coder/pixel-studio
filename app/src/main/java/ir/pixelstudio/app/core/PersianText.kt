@@ -3,7 +3,7 @@ package ir.pixelstudio.app.core
 import java.util.Locale
 
 /**
- * Persian text normalization for speech, subtitles and prompts.
+ * Persian text normalization helpers for subtitles, prompts and display.
  * Pure Kotlin, deterministic, no Android dependencies.
  */
 object PersianText {
@@ -18,59 +18,6 @@ object PersianText {
     private val tens = arrayOf("", "", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود")
     private val hundreds = arrayOf("", "صد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد")
     private val scales = arrayOf("", "هزار", "میلیون", "میلیارد", "تریلیون")
-
-    /** Abbreviations and symbols that Persian TTS engines read badly. */
-    private val pronunciation = linkedMapOf(
-        "DNA" to "دی ان ای",
-        "RNA" to "آر ان ای",
-        "ATP" to "ای تی پی",
-        "ADP" to "ای دی پی",
-        "PH" to "پی اچ",
-        "CPU" to "سی پی یو",
-        "GPU" to "جی پی یو",
-        "AI" to "ای آی",
-        "H2O" to "اچ دو او",
-        "CO2" to "سی او دو",
-        "O2" to "او دو",
-        "N2" to "ان دو",
-        "H2" to "اچ دو",
-        "UVA" to "یو وی ای",
-        "UVB" to "یو وی بی",
-        "NASA" to "ناسا",
-        "LCD" to "ال سی دی",
-        "LED" to "ال ای دی",
-        "HDMI" to "اچ دی ام آی",
-        "USB" to "یو اس بی",
-    ).mapKeys { it.key.lowercase(Locale.US) }
-
-    /** Symbol and unit expansions applied before reading digits. Order matters. */
-    private val symbolUnits = listOf(
-        "°C" to " درجه سانتی‌گراد",
-        "℃" to " درجه سانتی‌گراد",
-        "°F" to " درجه فارنهایت",
-        "°" to " درجه",
-        "%" to " درصد",
-        " km/h" to " کیلومتر بر ساعت",
-        "km/h" to " کیلومتر بر ساعت",
-        "m/s" to " متر بر ثانیه",
-        "×" to " ضربدر ",
-        "÷" to " تقسیم بر ",
-        "+" to " به اضافه ",
-        "=" to " مساوی است با ",
-        "→" to " به ",
-        "→" to " به ",
-        "≤" to " کمتر یا مساوی ",
-        "≥" to " بیشتر یا مساوی ",
-    )
-
-    private val unitWords = listOf(
-        "کیلومتر بر ساعت", "کیلومتر", "متر", "سانتی‌متر", "میلی‌متر", "میکرومتر", "نانومتر",
-        "کیلوگرم", "میلی‌گرم", "میکروگرم", "گرم", "تن",
-        "میلی‌لیتر", "لیتر", "دسی‌لیتر",
-        "میلی‌ثانیه", "ثانیه", "دقیقه", "ساعت", "روز", "سال", "سال نوری",
-        "درجه سانتی‌گراد", "درجه فارنهایت", "درجه", "درصد", "هکتار", "متر مربع", "کیلومتر مربع",
-        "ژول", "کیلوژول", "وات", "کیلووات", "ولت", "آمپر", "اهم", "نیوتن", "پاسکال", "هرتز", "کیلوهرتز",
-    ).sortedByDescending { it.length }
 
     /** Converts Persian and Arabic digits to ASCII digits. */
     fun toAsciiDigits(input: String): String {
@@ -183,40 +130,6 @@ object PersianText {
         }
     }
 
-    /** Expands unit symbols after a number and known Latin abbreviations. */
-    fun expandUnitsAndAbbreviations(input: String): String {
-        var s = input
-        for ((symbol, replacement) in symbolUnits) {
-            s = s.replace(symbol, replacement)
-        }
-        // "5km" or "5 km" -> number words + unit name
-        val unitRegex = Regex(
-            """(\d+(?:[.,]\d+)?)\s*(""" + unitWords.joinToString("|") { Regex.escape(it) } + """)""",
-        )
-        s = unitRegex.replace(s) { m -> "${m.groupValues[1]} ${m.groupValues[2]}" }
-        // Latin abbreviations as whole words (case-insensitive), with optional plural s.
-        val wordRegex = Regex("""[A-Za-z][A-Za-z0-9]*""")
-        s = wordRegex.replace(s) { m ->
-            val lower = m.value.lowercase(Locale.US)
-            pronunciation[lower]
-                ?: pronunciation[lower.removeSuffix("s")]
-                ?: m.value
-        }
-        return s
-    }
-
-    /**
-     * Full normalization used before TTS synthesis.
-     * Persian words stay Persian; numbers become Persian words; units and abbreviations are spoken.
-     */
-    fun normalizeForSpeech(input: String): String {
-        var s = normalizeCharacters(input)
-        s = expandUnitsAndAbbreviations(s)
-        s = digitsToWords(s)
-        s = s.replace(Regex("[ \\t]+"), " ").trim()
-        return s
-    }
-
     /** Splits subtitle text into visual word tokens. Tokens never break inside a word (ZWNJ safe). */
     fun subtitleTokens(input: String): List<String> {
         val clean = normalizeCharacters(input)
@@ -224,7 +137,7 @@ object PersianText {
         return clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
     }
 
-    /** Characters allowed in a "mostly Persian" narration sentence (for script checks). */
+    /** Ratio of Persian letters in the input text (for script checks and display). */
     fun persianLetterRatio(input: String): Double {
         val letters = input.filter { it.isLetter() }
         if (letters.isEmpty()) return 0.0

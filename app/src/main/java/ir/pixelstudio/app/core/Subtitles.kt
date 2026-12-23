@@ -278,20 +278,18 @@ object SubtitleOverlay {
     var words = (cue.words && cue.words.length) ? cue.words : [];
     if (!words.length) return -1;
     var hl = norm(cue.hl);
-    var fallback = -1;
+    var lastStarted = -1;
     for (var j = 0; j < words.length; j++) {
       var w = words[j];
       if (typeof w.s !== 'number' || typeof w.e !== 'number' || w.e <= w.s) continue;
+      if (t >= w.s) lastStarted = j;
       if (t >= w.s && t < w.e) {
-        if (hl) {
-          if (norm(w.w) === hl) return j;
-          if (fallback < 0) fallback = j;
-        } else {
-          return j;
-        }
+        if (hl) return norm(w.w) === hl ? j : -1;
+        return j;
       }
     }
-    return fallback;
+    if (hl) return -1;
+    return lastStarted;
   }
   function update(t) {
     var idx = findCue(t);

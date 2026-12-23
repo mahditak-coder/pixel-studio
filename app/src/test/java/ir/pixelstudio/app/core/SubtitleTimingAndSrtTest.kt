@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class NarrationTimingAndSrtTest {
+class SubtitleTimingAndSrtTest {
 
     private fun scene(subtitle: String, visual: String = "تصویر", duration: Double? = null, start: Double? = null, end: Double? = null) =
         ScriptScene(subtitle = subtitle, visual = visual, durationSeconds = duration, startSeconds = start, endSeconds = end)

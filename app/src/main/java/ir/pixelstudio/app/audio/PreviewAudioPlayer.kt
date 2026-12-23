@@ -6,7 +6,6 @@ import android.media.AudioTrack
 import ir.pixelstudio.app.core.AudioMixdown
 import ir.pixelstudio.app.core.MusicSfx
 import ir.pixelstudio.app.core.VideoStyle
-import ir.pixelstudio.app.core.WavAudio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,21 +54,6 @@ class PreviewAudioPlayer {
                 )
                 val startSample = (fromSeconds * sampleRate).toInt().coerceIn(0, pcm.size)
                 if (pcm.isNotEmpty()) stream(pcm, sampleRate, startSample)
-            } catch (e: CancellationException) {
-                releaseTrack()
-            } catch (e: Throwable) {
-                releaseTrack()
-            }
-        }
-    }
-
-    /** Plays a decoded mono 16-bit WAV clip. */
-    fun playWav(wav: WavAudio) {
-        stop()
-        if (wav.samples.isEmpty() || wav.sampleRate <= 0) return
-        job = scope.launch {
-            try {
-                stream(wav.samples, wav.sampleRate, 0)
             } catch (e: CancellationException) {
                 releaseTrack()
             } catch (e: Throwable) {

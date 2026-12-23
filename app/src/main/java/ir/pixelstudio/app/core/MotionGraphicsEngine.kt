@@ -37,6 +37,8 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
 (function () {
   'use strict';
   var TAU = Math.PI * 2;
+  var LAYER = 1;
+  function layerAlpha() { return LAYER; }
   var PALETTES = {
     ember: ['#0b0a14', '#1a1024', '#3a1436', '#7a1f3d', '#c33b3b', '#f2622c', '#ff9f1c', '#ffe066'],
     ocean: ['#02131f', '#04263d', '#063d5c', '#0a5b80', '#0e7ea3', '#22a7c4', '#55c9d9', '#9be7ef'],
@@ -78,7 +80,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
     var c = PS.ctx;
     if (!c) return;
     c.save();
-    c.globalAlpha = 1;
+    c.globalAlpha = layerAlpha();
     c.fillStyle = color || '#0b0a14';
     c.fillRect(0, 0, PS.W, PS.H);
     c.restore();
@@ -87,7 +89,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
     o = o || {};
     return o.fill !== undefined ? o.fill : (o.color !== undefined ? o.color : fallback);
   };
-  PS._alpha = function (o) { return o && isNum(o.alpha) ? PS.clamp(o.alpha, 0, 1) : 1; };
+  PS._alpha = function (o) { return (o && isNum(o.alpha) ? PS.clamp(o.alpha, 0, 1) : 1) * LAYER; };
   PS._shape = function (o, pathFn, fillFallback, strokeFallback) {
     var c = PS.ctx;
     if (!c) return;
@@ -132,7 +134,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
         return;
       }
       c.rect(x, y, w, h);
-    }, '#ffffff');
+    }, null);
   };
   PS.pill = function (x, y, w, h, o) {
     var opts = {};
@@ -141,13 +143,13 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
     PS.rect(x, y, w, h, opts);
   };
   PS.circle = function (cx, cy, r, o) {
-    PS._shape(o, function (c) { c.arc(cx, cy, Math.max(0, r), 0, TAU); }, '#ffffff');
+    PS._shape(o, function (c) { c.arc(cx, cy, Math.max(0, r), 0, TAU); }, null);
   };
   PS.ellipse = function (cx, cy, rx, ry, o) {
-    PS._shape(o, function (c) { c.ellipse(cx, cy, Math.max(0, rx), Math.max(0, ry), 0, 0, TAU); }, '#ffffff');
+    PS._shape(o, function (c) { c.ellipse(cx, cy, Math.max(0, rx), Math.max(0, ry), 0, 0, TAU); }, null);
   };
   PS.triangle = function (x1, y1, x2, y2, x3, y3, o) {
-    PS._shape(o, function (c) { c.moveTo(x1, y1); c.lineTo(x2, y2); c.lineTo(x3, y3); c.closePath(); }, '#ffffff');
+    PS._shape(o, function (c) { c.moveTo(x1, y1); c.lineTo(x2, y2); c.lineTo(x3, y3); c.closePath(); }, null);
   };
   PS.poly = function (points, o) {
     var pts = points || [];
@@ -157,7 +159,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
         else c.lineTo(pts[i][0], pts[i][1]);
       }
       if (pts.length > 2) c.closePath();
-    }, null, '#ffffff');
+    }, null, null);
   };
   PS.line = function (x1, y1, x2, y2, o) {
     o = o || {};
@@ -272,7 +274,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
     var accent = o.accent || pal[5];
     t = t || 0;
     c.save();
-    c.globalAlpha = 1;
+    c.globalAlpha = layerAlpha();
     if (kind === 'solid') {
       c.fillStyle = o.color || top;
       c.fillRect(0, 0, W, H);
@@ -285,7 +287,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
       var glow = c.createRadialGradient(W * 0.5, H * 0.35, 0, W * 0.5, H * 0.35, Math.max(W, H) * 0.7);
       glow.addColorStop(0, accent);
       glow.addColorStop(1, 'rgba(0,0,0,0)');
-      c.globalAlpha = 0.12 + 0.04 * Math.sin(t * 0.8);
+      c.globalAlpha = (0.12 + 0.04 * Math.sin(t * 0.8)) * layerAlpha();
       c.fillStyle = glow;
       c.fillRect(0, 0, W, H);
     } else if (kind === 'gradient') {
@@ -294,7 +296,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
       g.addColorStop(1, bottom);
       c.fillStyle = g;
       c.fillRect(0, 0, W, H);
-      c.globalAlpha = 0.25;
+      c.globalAlpha = 0.25 * layerAlpha();
       var rg = c.createRadialGradient(W * 0.75, H * 0.2, 0, W * 0.75, H * 0.2, Math.max(W, H) * 0.6);
       rg.addColorStop(0, accent);
       rg.addColorStop(1, 'rgba(0,0,0,0)');
@@ -315,7 +317,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
         var col = pal[(i % 4) + 3] || accent;
         og.addColorStop(0, col);
         og.addColorStop(1, 'rgba(0,0,0,0)');
-        c.globalAlpha = 0.45;
+        c.globalAlpha = 0.45 * layerAlpha();
         c.fillStyle = og;
         c.fillRect(0, 0, W, H);
       }
@@ -325,7 +327,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
       var step = o.step || Math.max(40, Math.round(Math.min(W, H) / 14));
       var drift = (t * (o.speed || 12)) % step;
       c.strokeStyle = o.gridColor || accent;
-      c.globalAlpha = 0.16;
+      c.globalAlpha = 0.16 * layerAlpha();
       c.lineWidth = 1;
       for (var x = -step + drift; x < W + step; x += step) {
         c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke();
@@ -333,7 +335,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
       for (var y = -step + drift; y < H + step; y += step) {
         c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke();
       }
-      c.globalAlpha = 0.35;
+      c.globalAlpha = 0.35 * layerAlpha();
       var vg = c.createLinearGradient(0, 0, 0, H);
       vg.addColorStop(0, top);
       vg.addColorStop(1, 'rgba(0,0,0,0)');
@@ -347,7 +349,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
       c.fillStyle = accent;
       for (var gy = -ds + dr; gy < H + ds; gy += ds) {
         for (var gx = -ds + dr; gx < W + ds; gx += ds) {
-          c.globalAlpha = 0.12 + 0.1 * PS.rand(gx + gy * 0.13, Math.floor(t * 2));
+          c.globalAlpha = (0.12 + 0.1 * PS.rand(gx + gy * 0.13, Math.floor(t * 2))) * layerAlpha();
           c.beginPath(); c.arc(gx, gy, 2, 0, TAU); c.fill();
         }
       }
@@ -368,7 +370,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
         c.lineTo(W, H);
         c.lineTo(0, H);
         c.closePath();
-        c.globalAlpha = 0.18 + wv * 0.08;
+        c.globalAlpha = (0.18 + wv * 0.08) * layerAlpha();
         c.fillStyle = pal[(wv % 3) + 4] || accent;
         c.fill();
       }
@@ -382,7 +384,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
         var ag = c.createRadialGradient(ax, ay, 0, ax, ay, ar);
         ag.addColorStop(0, pal[(a % 3) + 5] || accent);
         ag.addColorStop(1, 'rgba(0,0,0,0)');
-        c.globalAlpha = 0.28;
+        c.globalAlpha = 0.28 * layerAlpha();
         c.fillStyle = ag;
         c.fillRect(0, 0, W, H);
       }
@@ -410,9 +412,11 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
   PS.layer = function (alpha, drawFn) {
     var c = PS.ctx;
     if (!c || typeof drawFn !== 'function') return;
+    var a = PS.clamp(isNum(alpha) ? alpha : 1, 0, 1);
+    var prev = LAYER;
+    LAYER = prev * a;
     c.save();
-    c.globalAlpha = PS.clamp(isNum(alpha) ? alpha : 1, 0, 1);
-    try { drawFn(); } finally { c.restore(); }
+    try { drawFn(); } finally { c.restore(); LAYER = prev; }
   };
   PS.particles = function (o) {
     var c = PS.ctx;
@@ -442,7 +446,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
       var y = oy + Math.sin(ang) * (radius + sp * phase) + gravity * phase * phase;
       var r = size * (1 - phase * 0.6);
       if (r <= 0 || x < -50 || x > PS.W + 50 || y < -50 || y > PS.H + 50) continue;
-      c.globalAlpha = alpha * (1 - phase);
+      c.globalAlpha = alpha * (1 - phase) * layerAlpha();
       c.fillStyle = cols[Math.floor(PS.rand(seed, i + 60) * cols.length) % cols.length];
       c.beginPath();
       c.arc(x, y, r, 0, TAU);
@@ -556,7 +560,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
     var col = color || '#000000';
     if (v <= 0) return;
     c.save();
-    c.globalAlpha = 1;
+    c.globalAlpha = layerAlpha();
     c.fillStyle = col;
     if (v >= 1) {
       c.fillRect(0, 0, PS.W, PS.H);
@@ -571,7 +575,7 @@ Never draw text with the canvas default font: always use PS.text or PS.paragraph
       c.arc(PS.W / 2, PS.H / 2, Math.max(0.5, r), 0, TAU, true);
       c.fill('evenodd');
     } else {
-      c.globalAlpha = v;
+      c.globalAlpha = v * layerAlpha();
       c.fillRect(0, 0, PS.W, PS.H);
     }
     c.restore();

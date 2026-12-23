@@ -49,35 +49,6 @@ class PersianTextTest {
     }
 
     @Test
-    fun expandUnitsAndAbbreviations_readsUnitsAndLatinAbbreviations() {
-        assertTrue(PersianText.expandUnitsAndAbbreviations("دمای ۱۰۰ °C").contains("درجه سانتی‌گراد"))
-        assertEquals("50 درصد", PersianText.expandUnitsAndAbbreviations("50%"))
-        assertEquals("دی ان ای", PersianText.expandUnitsAndAbbreviations("DNA"))
-        assertEquals("سی او دو", PersianText.expandUnitsAndAbbreviations("CO2"))
-        assertEquals("اچ دو او", PersianText.expandUnitsAndAbbreviations("H2O"))
-        assertEquals("پی اچ", PersianText.expandUnitsAndAbbreviations("pH"))
-        assertEquals("5km", PersianText.expandUnitsAndAbbreviations("5km"))
-    }
-
-    @Test
-    fun normalizeForSpeech_expandsNumbersUnitsAndAbbreviations() {
-        val out = PersianText.normalizeForSpeech("دما به ۱۰۰ °C رسید و 25% بالا رفت.")
-        assertTrue(out, out.contains("صد"))
-        assertTrue(out, out.contains("درجه سانتی‌گراد"))
-        assertTrue(out, out.contains("بیست و پنج"))
-        assertTrue(out, out.contains("درصد"))
-        assertFalse(out, out.any { it in '0'..'9' })
-        assertFalse(out, out.contains("°"))
-        assertFalse(out, out.contains("%"))
-    }
-
-    @Test
-    fun normalizeForSpeech_keepsZwnjWordsIntact() {
-        val out = PersianText.normalizeForSpeech("می‌خواهم بدانم")
-        assertEquals("می‌خواهم بدانم", out)
-    }
-
-    @Test
     fun subtitleTokens_neverSplitInsideWordsOrZwnj() {
         val tokens = PersianText.subtitleTokens("می‌خواهم  سه  بخش")
         assertEquals(listOf("می‌خواهم", "سه", "بخش"), tokens)

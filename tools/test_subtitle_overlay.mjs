@@ -116,7 +116,7 @@ function makeEnv() {
   return { window, document, calls };
 }
 
-function buildJs(cues, opts = { style: 'bar', bottom: '18%', side: '7%', highlight: '#ffe066' }, fontCss = '') {
+function buildJs(cues, opts = { style: 'bar', size: 'md', position: 'bottom', opacity: 0.55, highlight: true, bottom: '16%', top: '10%', side: '6%', highlightColor: '#ffe066', fade: 0.18 }, fontCss = '') {
   return template
     .replace('__CUES__', JSON.stringify(cues))
     .replace('__OPTS__', JSON.stringify(opts))
@@ -157,7 +157,7 @@ const cues = [
   { start: 2.0, end: 4.5, text: 'جمله دوم', words: [] },
 ];
 const env = makeEnv();
-runJs(env, buildJs(cues, { style: 'bar', bottom: '18%', side: '7%', highlight: '#ffe066' }, "@font-face{font-family:'PSNoqte'}"));
+runJs(env, buildJs(cues, { style: 'bar', size: 'md', position: 'bottom', opacity: 0.55, highlight: true, bottom: '16%', top: '10%', side: '6%', highlightColor: '#ffe066', fade: 0.18 }, "@font-face{font-family:'Vazirmatn'}"));
 
 check('original __seek still works and return value is kept', env.window.__seek(0.75) === 1.5 && env.calls.length === 1);
 check('original __seek received t', env.calls[0] === 0.75);
@@ -166,12 +166,17 @@ const overlay = env.document.getElementById('ps-sub-overlay');
 const styleEl = env.document.getElementById('ps-sub-style');
 check('overlay element created and appended once', !!overlay && countOverlays(env) === 1);
 check('overlay dir=rtl and lang=fa', overlay.attrs.dir === 'rtl' && overlay.attrs.lang === 'fa');
-check('overlay has style class', overlay.className === 'ps-bar');
-check('style element carries font CSS and base CSS', !!styleEl && styleEl.textContent.includes('PSNoqte') && styleEl.textContent.includes('direction:rtl'));
+check('overlay has style, size and position classes', overlay.className === 'ps-style-bar ps-size-md ps-pos-bottom');
+check('style element carries font CSS and base CSS', !!styleEl && styleEl.textContent.includes('Vazirmatn') && styleEl.textContent.includes('direction:rtl'));
 check('style uses RTL center', styleEl.textContent.includes('direction:rtl') && styleEl.textContent.includes('text-align:center'));
 check('style has NO letter-spacing (Persian joining intact)', !styleEl.textContent.includes('letter-spacing') && !styleEl.textContent.includes('letterSpacing'));
 check('style has NO line clamp clipping', !styleEl.textContent.includes('webkitLineClamp') && styleEl.textContent.includes('overflow:visible'));
-check('safe bottom area applied', styleEl.textContent.includes('bottom:18%'));
+check('safe bottom area applied', styleEl.textContent.includes('bottom:16%'));
+check('safe top area applied', styleEl.textContent.includes('top:10%'));
+check('safe side margin applied', styleEl.textContent.includes('left:6%') && styleEl.textContent.includes('right:6%'));
+check('background opacity applied', styleEl.textContent.includes('rgba(0,0,0,0.55)'));
+check('Vazirmatn font family is used', styleEl.textContent.includes('"Vazirmatn"'));
+check('style has fade-independent opacity state', overlay.style.opacity !== undefined);
 check('overlay ignores pointer events', styleEl.textContent.includes('pointer-events:none'));
 check('overlay exposed for debugging', env.window.__pixelStudioSubtitles.cues.length === 2);
 check('current cue text kept in JSON', env.window.__pixelStudioSubtitles.cues[0].text === 'سلام دنیا');
@@ -181,6 +186,10 @@ env.window.__seek(0.0);
 check('before first cue: hidden', overlay.style.display === 'none' && overlay.children[0].textContent === '');
 env.window.__seek(0.5);
 check('at cue start: visible', overlay.style.display === 'block');
+check('fade-in starts at zero opacity', overlay.style.opacity === '0');
+env.window.__seek(0.59);
+check('opacity rises during fade-in', Math.abs(parseFloat(overlay.style.opacity) - 0.5) < 0.01);
+env.window.__seek(0.5);
 check('word spans built without splitting words', wordSpans(overlay).length === 2 && wordSpans(overlay)[0].textContent === 'سلام' && wordSpans(overlay)[1].textContent === 'دنیا');
 check('space text node between words', overlay.children[0].children.some((c) => c.nodeType === 3 && c.textContent === ' '));
 check('first word highlighted at 0.5', activeWord(overlay) && activeWord(overlay).textContent === 'سلام');
@@ -193,11 +202,15 @@ env.window.__seek(1.85);
 check('gap between last word and cue end keeps last word highlighted', activeWord(overlay) && activeWord(overlay).textContent === 'دنیا');
 env.window.__seek(2.0);
 check('at second cue start: text changes and no word timings shows single span', overlay.children[0].children.filter((c) => c.tagName === 'SPAN').length === 1);
+env.window.__seek(4.32);
+check('opacity stays near one before fade-out', parseFloat(overlay.style.opacity) > 0.95);
+env.window.__seek(4.41);
+check('fade-out reaches half opacity', Math.abs(parseFloat(overlay.style.opacity) - 0.5) < 0.01);
 env.window.__seek(4.5);
 check('at cue end: hidden', overlay.style.display === 'none');
 env.window.__seek(9.9);
 check('after all cues: hidden', overlay.style.display === 'none');
-check('original __seek called once per call', env.calls.length === 9);
+check('original __seek called once per call', env.calls.length === 13);
 
 // --- Run 2: re-injection replaces overlay and style, hooks __seek once ---
 const tricky = '</div> & "quote" \\ \'x\'';
@@ -246,12 +259,38 @@ try {
 }
 check('missing original __seek: no crash', noCrash);
 
-// --- Run 6: style names map to CSS classes ---
-for (const style of ['bar', 'bold', 'minimal', 'pixel']) {
+// --- Run 6: style, size and position names map to CSS classes ---
+for (const style of ['bar', 'bold', 'minimal', 'accent']) {
   const e = makeEnv();
-  runJs(e, buildJs([{ start: 0, end: 1, text: 'متن', words: [] }], { style, bottom: '7%', side: '5%', highlight: '#fff' }));
-  check('style ' + style + ' applies class', e.document.getElementById('ps-sub-overlay').className === 'ps-' + style);
+  runJs(e, buildJs([{ start: 0, end: 1, text: 'متن', words: [] }], { style, size: 'lg', position: 'top', opacity: 0.55, highlight: true, bottom: '10%', top: '10%', side: '6%', highlightColor: '#ffffff', fade: 0.18 }));
+  check('style ' + style + ' applies classes', e.document.getElementById('ps-sub-overlay').className === 'ps-style-' + style + ' ps-size-lg ps-pos-top');
 }
+
+// --- Run 7: highlight flag off disables active word ---
+const env7 = makeEnv();
+runJs(env7, buildJs(cues, { style: 'bar', size: 'md', position: 'bottom', opacity: 0.55, highlight: false, bottom: '16%', top: '10%', side: '6%', highlightColor: '#ffe066', fade: 0.18 }));
+env7.window.__seek(0.6);
+check('highlight disabled: no active word', activeWord(env7.document.getElementById('ps-sub-overlay')) === undefined);
+
+// --- Run 8: key phrase highlight only uses a valid word timing ---
+const env8 = makeEnv();
+runJs(env8, buildJs([
+  {
+    start: 0,
+    end: 3,
+    text: 'یک دو سه',
+    hl: 'دو',
+    words: [
+      { s: 0, e: 1, w: 'یک' },
+      { s: 1, e: 2, w: 'دو' },
+      { s: 2, e: 3, w: 'سه' },
+    ],
+  },
+]));
+env8.window.__seek(0.5);
+check('key phrase highlight ignores the other word', activeWord(env8.document.getElementById('ps-sub-overlay')) === undefined);
+env8.window.__seek(1.5);
+check('key phrase highlight activates the matching word', activeWord(env8.document.getElementById('ps-sub-overlay'))?.textContent === 'دو');
 
 if (failures > 0) {
   console.error(failures + ' check(s) failed');
