@@ -61,7 +61,12 @@ fun AppRoot(
         exportManager.state.collect { st ->
             if (st is ExportState.Done && st.projectId.isNotBlank()) {
                 val p = repository.get(st.projectId)
-                if (p != null && (p.lastExportName != st.fileName || p.lastExportUri != st.uri.toString())) {
+                if (p != null && (
+                        p.lastExportName != st.fileName ||
+                            p.lastExportUri != st.uri.toString() ||
+                            p.conversationStep != ConversationStep.DONE.id
+                            )
+                ) {
                     repository.save(
                         ProjectOps.recordExport(
                             project = p,

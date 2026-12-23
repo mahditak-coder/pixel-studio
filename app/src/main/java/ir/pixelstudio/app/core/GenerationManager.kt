@@ -88,6 +88,19 @@ class GenerationManager(
                                 title = plan.title.trim().takeIf { it.isNotEmpty() && latest.title.isBlank() } ?: latest.title,
                                 providerId = cfg.provider.id,
                                 model = cfg.model,
+                                // A new script restarts the conversation at the scenario step and
+                                // drops the media and export results of the previous script.
+                                conversationStep = ConversationStep.SCENARIO.id,
+                                scenarioApproved = false,
+                                sampleApproved = false,
+                                framesApproved = false,
+                                sampleAudioPath = "",
+                                fullAudioPath = "",
+                                framePaths = emptyList(),
+                                lastExportName = "",
+                                lastExportAt = 0L,
+                                lastExportUri = "",
+                                lastExportDisplayPath = "",
                                 updatedAt = now,
                             ),
                         )
