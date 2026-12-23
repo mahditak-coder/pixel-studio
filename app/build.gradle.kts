@@ -110,6 +110,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
+    // sherpa-onnx 2.0.4 Android runtime (Apache-2.0). k2-fsa publishes it only as a GitHub
+    // release asset, not on Maven Central, so the AAR is kept in app/libs/.
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

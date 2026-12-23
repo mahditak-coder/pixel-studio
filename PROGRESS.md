@@ -36,10 +36,26 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 - [x] Prompt stops asking the model to draw Persian text with a hand-made bitmap font.
 - [x] Pixel engine (`assets/pixel-engine.js`): sprites, palettes, backgrounds, particles, transitions, camera; tested with Node.
 
+## Persian G2P and neural TTS runtime
+
+- [x] Pure-Kotlin Persian G2P limited to the tokens of `fa_IR-amir-medium.onnx` (`app/src/main/java/ir/pixelstudio/app/tts/PersianG2p.kt`).
+  - Output alphabet: short vowels `a e o`, long vowels `ɑ i u`, consonants `p b t d k ɡ f v s z ʃ ʒ x h q1 tʃ dʒ m n l r j ʔ`, stress `ˈ`. No length mark `ː`.
+  - `ق`/`غ` -> `q1`; `گ` -> `ɡ` (U+0261, token id 66); `ج` -> `dʒ`; `چ` -> `tʃ`; `ش` -> `ʃ`; `ژ` -> `ʒ`; `ع`/`ء` -> `ʔ`.
+  - Word-final `ه` after a consonant -> `e`, otherwise `h`. Initial `ای` + more -> `i`; initial `ا` before a consonant -> short `a`; `خوا` -> `xɑ`.
+  - Epenthetic `a` between two consecutive consonants when the second is not the last unit of the word; a final two-consonant cluster is kept.
+  - Stress `ˈ` before the last vowel of each word or ZWNJ part (documented approximation: espeak places stress differently in some words). Every exception value carries exactly one `ˈ`.
+  - ZWNJ tokens: whole-token exception first, otherwise split on ZWNJ and phonemize each part.
+  - Exception map `EXCEPTIONS` is a plain Kotlin map; add new words as `"word" to "phonˈemes"`.
+- [x] JVM unit tests: `app/src/test/java/ir/pixelstudio/app/tts/PersianG2pTest.kt` (10 tests), checked against the exact 157-token list in `app/src/test/resources/fa_IR-amir-medium.tokens.txt`.
+- [x] ONNX proof script: `tools/persian_g2p_tts_proof.py` mirrors the Kotlin rules, checks every phoneme is in the model `tokens.txt`/`phoneme_id_map`, builds the piper id sequence (`^`=1, `_`=0, `$`=2), runs the real ONNX model with onnxruntime `CPUExecutionProvider`, and writes 22,050 Hz mono 16-bit WAVs.
+- [x] sherpa-onnx 2.0.4 Android AAR added from `app/libs/sherpa-onnx-2.0.4.aar`; `assembleDebug` and `assembleRelease` pass.
+- [ ] Running the G2P or sherpa-onnx on a real Android device: UNVERIFIED (no device or emulator).
+- [ ] Bundling the `fa_IR-amir-medium` voice model into the APK: not done, needs user approval.
+
 ## Phase 3 — Audio, subtitles, video
 
 - [x] Persian text normalization (digits, units, ZWNJ) + pronunciation dictionary.
-- [x] Optional offline neural Persian voice: evaluated, not bundled (license/size) — see THIRD_PARTY.md.
+- [x] Optional offline neural Persian voice: sherpa-onnx 2.0.4 runtime is now bundled as an AAR (`accfb16`); the Persian voice model is still not bundled (license/size) — see THIRD_PARTY.md.
 - [x] Original chiptune music and SFX, ducking, loudness target about -14 LUFS.
 - [x] Word-by-word highlighted subtitles, no letter-spacing (Persian joining intact), RTL, clamp-safe lines, Reels/Shorts safe area, styles, SRT.
 - [x] 1080x1920 / 1920x1080 / 1080x1080, integer nearest-neighbor scaling, color metadata, faster encoding.
@@ -55,6 +71,18 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 - [x] Remove `dist/` from the branch; publish APKs in GitHub Releases.
 - [x] README, CHANGELOG updated; pull request to `main` opened (not merged).
 
+## Persian G2P verification results (measured on 2026-12-23)
+
+- Commits before this documentation update: `e466b5f` (G2P + tests), `0e3a2dc` (ONNX proof script), `accfb16` (sherpa-onnx 2.0.4 AAR).
+- JVM tests: `./gradlew testDebugUnitTest` -> 178 tests, 0 failures, 0 errors, 0 skipped (167 old + 10 `PersianG2pTest` + 1 `SherpaOnnxDependencyTest`).
+- ONNX model: `fa_IR-amir-medium.onnx`, 157 model tokens, sample rate 22,050 Hz, scales `[0.667, 1.0, 0.8]`, providers `['CPUExecutionProvider']`.
+- Proof command: `/tmp/venv/bin/python tools/persian_g2p_tts_proof.py --model-dir /tmp/model/vits-piper-fa_IR-amir-medium` -> exit 0.
+  - `سلام دنیا، حال شما چطور است؟` -> `salˈɑm donjˈɑ hˈɑl ʃomˈɑ tʃetˈor ˈast`; 37 phonemes, 76 ids; all phonemes are model tokens: True; 48,384 samples = 2.194286 s; peak 0.555948; `build/tts-proof/sentence_1.wav`.
+  - `این یک آزمایش ساده است.` -> `ˈin jˈek ɑzmɑjˈeʃ sɑdˈe ˈast`; 28 phonemes, 58 ids; all phonemes are model tokens: True; 29,696 samples = 1.346757 s; peak 0.858914; `build/tts-proof/sentence_2.wav`.
+- WAV check: mono, 16-bit PCM, 22,050 Hz, 48,384 and 29,696 frames. WAVs are in `build/` (gitignored) and not committed.
+- Python and Kotlin G2P outputs were identical on 60 word/sentence cases (0 mismatches).
+- sherpa-onnx 2.0.4 AAR: `assembleDebug` and `assembleRelease` pass. APK sizes: debug 177,024,926 bytes (was 27,818,384), release 171,047,381 bytes (was 22,589,353). `SherpaOnnxDependencyTest` passes.
+
 ## Verified results on `v2` (code commit `f3d00f7`, head `c172216`)
 
 - Local: 167 JVM tests pass; lint 0 errors; debug and release APKs build; Node checks (`test_subtitle_overlay.mjs`, `test_pixel_engine.mjs`) print `ALL CHECKS PASSED`.
@@ -67,7 +95,8 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 
 ## Decisions
 
-- Android TTS stays the default voice. sherpa-onnx runtime is Apache-2.0, but Persian Piper voices carry their own model licenses and add large native libs/models. Not bundled without explicit approval; recorded in THIRD_PARTY.md.
+- Android TTS stays the default voice. sherpa-onnx 2.0.4 runtime (Apache-2.0, AAR in `app/libs/`) is now a Gradle dependency of the app; the Persian Piper voice model is still not bundled and needs user approval. The AAR has no Maven Central coordinates, so it is stored as a file. See THIRD_PARTY.md.
+- Persian G2P is pure Kotlin (no espeak-ng, no GPL code). It outputs only tokens accepted by the `fa_IR-amir-medium` model. Stress placement and short-vowel insertion are approximations compared with espeak-ng.
 - Existing local key `keystore/debugsigned.jks` is reused when present so v1.0.2 installs upgrade in place. A clean clone/CI without the key builds a debug-signed release; such an APK cannot update over a v1.0.2 install made with the old key (package signature mismatch). CI accepts a base64 keystore secret to keep the same key.
 - Vazirmatn (OFL-1.1) bundled for UI and subtitle text; Noqte (OFL-1.1) used for pixel-style subtitle option. Both allow commercial use and embedding.
 - ZzFX (MIT) evaluated as reference only; the app ships its own deterministic Kotlin SFX/music generator so exported audio needs no JS runtime audio.
@@ -76,8 +105,9 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 
 - No Android device or emulator in this environment: device-only behavior is UNVERIFIED.
 - Actual API keys are not available: live provider calls are tested against a local mock server only.
-- Neural Persian voice (Piper/sherpa-onnx) needs the user's approval of the voice model license and acceptance of the model download size.
+- Bundling the `fa_IR-amir-medium` voice model (about 63 MB ONNX + JSON + `tokens.txt` + `espeak-ng-data`) needs the user's approval.
+- sherpa-onnx AAR adds about 148 MB to each APK because all 4 ABIs are packaged uncompressed; reducing it (ABI filters or compressed native libs) needs user approval.
 
 ## Next step
 
-Release candidate built; tests, lint, CI and APK build pass. Device-only items remain UNVERIFIED; they need a run on a real Android phone (see the checklist in the final report / PR #1).
+Persian G2P, JVM tests, ONNX proof and sherpa-onnx 2.0.4 AAR are in place; tests (178) and both APK builds pass. Device-only items remain UNVERIFIED; they need a run on a real Android phone (see the checklist in the final report / PR #1).
