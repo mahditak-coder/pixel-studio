@@ -139,6 +139,18 @@ Branch: `v2`. Target version: `2.0.0` (versionCode 4). Base: `v1.0.2` on `main`.
 - UNVERIFIED on phone: neural engine load and synthesis, sample playback, measured timings, subtitle timing and export with the neural voice, Android fallback path.
 - Commits: `77ada01` (bundle voice model assets), `0225cc0` (offline neural narration engine and fallback).
 
+## Conversation editor verification results (measured on 2026-12-23)
+
+- The three editor tabs (سناریو / کد / پیش‌نمایش) were replaced by one conversation page (`app/src/main/java/ir/pixelstudio/app/ui/EditorScreen.kt`): scenario card with inline edit and «تأیید سناریو» → first-sentence voice sample with «تأیید صدا» / «نمونه دیگر» → full narration card → generated code link «نمایش کد» and three real-canvas frames (ابتدا، وسط، انتها) with «تأیید نماها» / «بازسازی» → inline preview with «تأیید و ساخت MP4» → final card with save/share/open.
+- Flow state is persisted on `Project` (`conversationStep`, `scenarioApproved`, `sampleApproved`, `framesApproved`, `sampleAudioPath`, `fullAudioPath`, `framePaths`, `lastExportUri`, `lastExportDisplayPath`); the pure resolver is `app/src/main/java/ir/pixelstudio/app/core/ConversationFlow.kt`. Media files live under `conversation/<projectId>/` (`sample.wav`, `full.wav`, `frame_start.png`, `frame_middle.png`, `frame_end.png`).
+- JVM tests: `./gradlew testDebugUnitTest --no-daemon` -> 202 tests, 0 failures, 0 errors, 0 skipped (190 previous + 12 `ConversationFlowTest`).
+- Lint: `./gradlew lintDebug --no-daemon` -> BUILD SUCCESSFUL, 0 errors, 15 warnings (all pre-existing).
+- Builds: `./gradlew assembleDebug --no-daemon` and `./gradlew assembleRelease --no-daemon` -> BUILD SUCCESSFUL.
+- APK sizes (bytes): debug 239,880,990; release 234,217,665.
+- Released APKs: GitHub Release `v2.0.1` (`PixelStudio-v2.0.1-debug.apk` and `PixelStudio-v2.0.1-release.apk`).
+- Commits: `97dec02` (conversation state, pure step resolver and tests), `5414eb4` (single conversation flow page).
+- UNVERIFIED on a real phone: conversation layout and RTL rendering, inline scenario editing, neural/system TTS runtime for the sample and full narration, audio playback, WebView frame capture, inline video preview, export/MP4 playback and save/share/open intents, and resuming after the app process is killed. No Android device or emulator is available in this environment.
+
 ## Next step
 
-Persian G2P, JVM tests, ONNX proof, sherpa-onnx 2.0.4 AAR and the bundled `fa_IR-amir-medium` voice model with `NeuralTtsEngine` are in place; 190 tests, lint (0 errors) and both APK builds pass. Device-only items remain UNVERIFIED; they need a run on a real Android phone (see the checklist in the final report / PR #1).
+The single-page conversation editor, persisted flow state, tests, lint (0 errors) and both APK builds are in place; 202 tests pass. Device-only items remain UNVERIFIED; they need a run on a real Android phone (see the checklist in the final report / PR #1).

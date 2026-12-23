@@ -33,5 +33,11 @@
 - Save/import/export projects as a SAF JSON bundle.
 - Bundled fonts: Vazirmatn and Noqte (both OFL-1.1).
 
+### Conversation editor
+- Replaced the three editor tabs (سناریو / کد / پیش‌نمایش) with one ChatGPT/Claude-style conversation thread: scenario card with inline edit and «تأیید سناریو», first-sentence voice sample with «تأیید صدا» / «نمونه دیگر», full narration card, code link «نمایش کد» and three real-canvas frames (ابتدا، وسط، انتها) with «تأیید نماها» / «بازسازی», inline video preview with «تأیید و ساخت MP4», and a final card with share/open/copy actions.
+- Completed steps collapse to a compact summary line with a check mark; the current step stays open, with progress and cancel inside the card.
+- Flow state and media paths are persisted on the project (`conversationStep`, approvals, sample/full audio paths, frame paths, last export), so reopening resumes at the right step without redoing approved work.
+- Pure `ConversationFlow` rules (first sentence, frame times, step resolver) with 12 new JVM tests (202 total).
+
 ## v1.0.2
 - Last release on `main`. See `TEST_REPORT.md` and `HANDOFF.md`.
