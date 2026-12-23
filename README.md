@@ -153,7 +153,7 @@ export ANDROID_HOME=/path/to/Android/Sdk
   - `node tools/test_pixel_engine.mjs` (موتور پیکسلی `window.PX`)
   - `node tools/test_motion_engine.mjs` (موتور موشن‌گرافیک `window.PS`)
   - `node tools/test_subtitle_overlay.mjs` (اسکریپت تزریقی زیرنویس)
-- CI در `.github/workflows/android.yml` این کارها را روی هر push به `main`، `v2` و شاخه ۲.۱.۰ و هر pull request به `main` اجرا می‌کند: تست‌های Node، `testDebugUnitTest`، `lintDebug`، ساخت APK debug و release.
+- CI در `.github/workflows/android.yml` روی هر push به `main` و `v2` و هر pull request به `main` این کارها را اجرا می‌کند: تست‌های `node tools/test_subtitle_overlay.mjs` و `node tools/test_pixel_engine.mjs`، سپس `testDebugUnitTest`، `lintDebug` و ساخت APK debug و release. تست `node tools/test_motion_engine.mjs` هنوز به مرحله CI اضافه نشده است.
 
 آخرین نتیجه واقعی تست‌ها و اندازه APKها در `TEST_REPORT.md` آمده است.
 

@@ -13,7 +13,7 @@
 ## Commits
 - `8ba0ac0` Remove speech/TTS and add Motion Graphics engine, new subtitle and mixer core
 - `aa01ac1` Clean leftover TTS helpers and WAV utilities; tighten subtitle and motion tests
-- Docs and CI update commit: `README.md`, `CHANGELOG.md`, `TEST_REPORT.md`, `THIRD_PARTY.md`, `HANDOFF.md`, `PROGRESS.md`, `.github/workflows/android.yml`
+- `4ab0681` Update docs for v2.1.0: motion graphics, subtitles, mixer and phone checklist (`README.md`, `CHANGELOG.md`, `TEST_REPORT.md`, `THIRD_PARTY.md`, `HANDOFF.md`, `PROGRESS.md`)
 
 ## Done
 - [x] All speech/TTS removed: sherpa-onnx, ONNX voice model, Noqte font, `TtsEngine`, `TtsScheduler`, `PersianG2p`, `TextToSpeech`, narration step and assets. UI, code and docs contain no TTS controls.
@@ -26,7 +26,10 @@
 - [x] 7-step flow: `STYLE`, `SCRIPT`, `ANIMATION`, `PREVIEW`, `SETTINGS`, `FINAL_PREVIEW`, `DONE`. Home dialog «مدت و نسبت ویدیوی تازه» picks duration and aspect before the script.
 - [x] Project migration v3 (`ProjectStore.kt`, `ProjectMigration`): removes narration/voice/audio fields, `narration` -> `subtitle`, defaults by old mode (`both`, `narration`, `silent`), missing style -> `pixel_art`, old subtitle style `pixel` -> `bar`, old TTS timings discarded.
 - [x] README, CHANGELOG, TEST_REPORT, THIRD_PARTY, HANDOFF, PROGRESS rewritten for 2.1.0.
-- [x] CI workflow runs `test_pixel_engine.mjs`, `test_subtitle_overlay.mjs` and `test_motion_engine.mjs`.
+- [ ] CI workflow: `.github/workflows/android.yml` still runs only `test_subtitle_overlay.mjs` and `test_pixel_engine.mjs`. Adding `test_motion_engine.mjs` was blocked because the GitHub token has no `workflow` scope (`refusing to allow a Personal Access Token to create or update workflow`). Add this line manually:
+  ```yaml
+  node tools/test_motion_engine.mjs
+  ```
 
 ## Test and build results (this environment, no Android device)
 - `node tools/test_pixel_engine.mjs`: exit 0, `ALL PIXEL ENGINE CHECKS PASSED` (43 PASS).
